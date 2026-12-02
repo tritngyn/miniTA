@@ -1,0 +1,143 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+
+class StaffUser(Base):
+    """Internal staff account (Recruiter or HiringManager)."""
+
+    __tablename__ = "staff_users"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class Job(Base):
+    """Job requisition with lifecycle status and public slug."""
+
+    __tablename__ = "jobs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    slug: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    department: Mapped[str] = mapped_column(String(120), nullable=False)
+    location: Mapped[str] = mapped_column(String(160), nullable=False)
+    employment_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="Draft")
+    created_by_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("staff_users.id", ondelete="RESTRICT"), nullable=False
+    )
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    screening_questions: Mapped[list["ScreeningQuestion"]] = relationship(
+        back_populates="job",
+        order_by="ScreeningQuestion.display_order",
+        cascade="all, delete-orphan",
+    )
+    rubric: Mapped["Rubric | None"] = relationship(
+        back_populates="job",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+
+class JobAssignment(Base):
+    """Assignment linking a HiringManager to a Job."""
+
+    __tablename__ = "job_assignments"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    hiring_manager_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("staff_users.id", ondelete="CASCADE"), nullable=False
+    )
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class Rubric(Base):
+    """Evaluation rubric belonging to a job."""
+
+    __tablename__ = "rubrics"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("jobs.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="Draft")
+    approved_by_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("staff_users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    job: Mapped["Job"] = relationship(back_populates="rubric")
+    criteria: Mapped[list["RubricCriterion"]] = relationship(
+        back_populates="rubric",
+        order_by="RubricCriterion.display_order",
+        cascade="all, delete-orphan",
+    )
+
+
+class RubricCriterion(Base):
+    """Individual weighted criterion inside a rubric."""
+
+    __tablename__ = "rubric_criteria"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    rubric_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("rubrics.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    criterion_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    weight: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    min_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    rubric: Mapped["Rubric"] = relationship(back_populates="criteria")
+
+
+class ScreeningQuestion(Base):
+    """Public screening question shown to candidates for a job."""
+
+    __tablename__ = "screening_questions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    is_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    job: Mapped["Job"] = relationship(back_populates="screening_questions")
