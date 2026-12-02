@@ -1,0 +1,166 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class ScreeningQuestionIn(BaseModel):
+    """Input schema for a job screening question."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str | None = None
+    prompt: str = Field(min_length=1, max_length=1000)
+    is_required: bool = Field(default=True, alias="isRequired")
+    display_order: int = Field(default=1, ge=1, alias="displayOrder")
+
+
+class ScreeningQuestionOut(BaseModel):
+    """Output schema for a screening question."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    prompt: str
+    is_required: bool = Field(serialization_alias="isRequired")
+    display_order: int = Field(serialization_alias="displayOrder")
+
+
+class RubricCriterionIn(BaseModel):
+    """Input schema for a manual rubric criterion."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str | None = None
+    name: str = Field(min_length=1, max_length=255)
+    criterion_type: Literal["required_skill", "preferred_skill", "experience"] = Field(
+        alias="criterionType"
+    )
+    weight: Decimal = Field(gt=Decimal("0"), max_digits=5, decimal_places=2)
+    min_months: int | None = Field(default=None, ge=1, alias="minMonths")
+    display_order: int = Field(default=1, ge=1, alias="displayOrder")
+
+    @model_validator(mode="after")
+    def validate_experience_threshold(self) -> "RubricCriterionIn":
+        if self.criterion_type == "experience" and self.min_months is None:
+            raise ValueError("minMonths is required for experience criteria.")
+        if self.criterion_type != "experience":
+            self.min_months = None
+        return self
+
+
+class RubricCriterionOut(BaseModel):
+    """Output schema for a rubric criterion."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    name: str
+    criterion_type: str = Field(serialization_alias="criterionType")
+    weight: str
+    min_months: int | None = Field(serialization_alias="minMonths")
+    display_order: int = Field(serialization_alias="displayOrder")
+
+
+class RubricOut(BaseModel):
+    """Output schema for a job's evaluation rubric."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    status: str
+    approved_at: datetime | None = Field(serialization_alias="approvedAt")
+    criteria: list[RubricCriterionOut]
+
+
+class RubricUpdateIn(BaseModel):
+    """Payload for replacing criteria on a Draft job's rubric."""
+
+    criteria: list[RubricCriterionIn] = Field(min_length=1)
+
+
+class JobCreateIn(BaseModel):
+    """Payload for creating a new Draft job."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    title: str = Field(min_length=1, max_length=255)
+    department: str = Field(default="Engineering", min_length=1, max_length=120)
+    location: str = Field(default="Ho Chi Minh City", min_length=1, max_length=160)
+    employment_type: str = Field(
+        default="Full-time", min_length=1, max_length=64, alias="employmentType"
+    )
+    description: str = Field(min_length=1)
+    slug: str | None = Field(default=None, min_length=2, max_length=160)
+    screening_questions: list[ScreeningQuestionIn] = Field(
+        default_factory=list, alias="screeningQuestions"
+    )
+
+
+class JobUpdateIn(BaseModel):
+    """Payload for updating a Draft job."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    department: str | None = Field(default=None, min_length=1, max_length=120)
+    location: str | None = Field(default=None, min_length=1, max_length=160)
+    employment_type: str | None = Field(
+        default=None, min_length=1, max_length=64, alias="employmentType"
+    )
+    description: str | None = Field(default=None, min_length=1)
+    screening_questions: list[ScreeningQuestionIn] | None = Field(
+        default=None, alias="screeningQuestions"
+    )
+
+
+class JobAssignmentsIn(BaseModel):
+    """Payload for setting Hiring Manager assignments on a Draft job."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    hiring_manager_ids: list[str] = Field(alias="hiringManagerIds")
+
+
+class AssignedManagerOut(BaseModel):
+    """Assigned Hiring Manager summary."""
+
+    id: str
+    name: str
+    email: str
+
+
+class JobDetailOut(BaseModel):
+    """Full staff view of a job, its assignments, rubric, and screening prompts."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    slug: str
+    title: str
+    department: str
+    location: str
+    employment_type: str = Field(serialization_alias="employmentType")
+    description: str
+    status: str
+    published_at: datetime | None = Field(serialization_alias="publishedAt")
+    assigned_managers: list[AssignedManagerOut] = Field(
+        serialization_alias="assignedManagers"
+    )
+    screening_questions: list[ScreeningQuestionOut] = Field(
+        serialization_alias="screeningQuestions"
+    )
+    rubric: RubricOut | None
+
+
+class JobPublishOut(BaseModel):
+    """Response returned when a job is published."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    slug: str
+    status: str
+    public_url: str = Field(serialization_alias="publicUrl")
+    published_at: datetime = Field(serialization_alias="publishedAt")

@@ -2,10 +2,12 @@ from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.auth.router import router as auth_router
 from app.config import get_settings
 from app.db import check_db_connection
 from app.errors import error_payload, register_exception_handlers
 from app.jobs.router import router as public_jobs_router
+from app.jobs.staff_router import router as staff_jobs_router
 
 
 def create_app() -> FastAPI:
@@ -33,6 +35,8 @@ def create_app() -> FastAPI:
         )
 
     register_exception_handlers(app)
+    app.include_router(auth_router)
+    app.include_router(staff_jobs_router)
     app.include_router(public_jobs_router)
 
     @app.get("/api/health", tags=["system"])
