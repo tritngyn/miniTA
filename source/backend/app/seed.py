@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.auth.security import hash_password
 from app.db import SessionLocal
 from app.jobs.models import (
     Job,
@@ -13,8 +14,8 @@ from app.jobs.models import (
     StaffUser,
 )
 
-# Synthetic placeholder password hash for local wave-1 fixtures (auth lands in wave 2).
-DEMO_PASSWORD_HASH = "seed-placeholder-not-for-auth"
+# Synthetic demo password for local fixtures only.
+DEMO_PASSWORD_PLAINTEXT = "Password123!"
 
 
 def seed_database(db: Session) -> dict[str, int]:
@@ -43,17 +44,20 @@ def seed_database(db: Session) -> dict[str, int]:
     ]
 
     for item in staff_fixtures:
-        if db.get(StaffUser, item["id"]) is None:
+        existing_user = db.get(StaffUser, item["id"])
+        if existing_user is None:
             db.add(
                 StaffUser(
                     id=item["id"],
                     email=item["email"],
                     full_name=item["full_name"],
                     role=item["role"],
-                    password_hash=DEMO_PASSWORD_HASH,
+                    password_hash=hash_password(DEMO_PASSWORD_PLAINTEXT),
                     is_active=True,
                 )
             )
+        elif not existing_user.password_hash.startswith("pbkdf2_sha256$"):
+            existing_user.password_hash = hash_password(DEMO_PASSWORD_PLAINTEXT)
 
     db.flush()
 
