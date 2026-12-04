@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import Radio from '@mui/material/Radio';
 import RadioGroup from '@mui/material/RadioGroup';
@@ -23,7 +23,7 @@ const OPTIONS: { value: ApplicationStatus; description: string }[] = [
 
 export function StatusUpdate() {
   const { applications, jobs, updateStatus } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const application =
     applications.find((item) => item.id === searchParams.get('application')) ??
     applications.find((item) => item.id === 'APP-1041') ??

@@ -1,4 +1,5 @@
-import { Link as RouterLink, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { ScreenLink as RouterLink } from '../routing';
 import Box from '@mui/material/Box';
 import { HrShell } from '../components/AppShell';
 import { PageHeader } from '../components/PageHeader';

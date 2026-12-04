@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
 import { HrShell } from '../../components/AppShell';
@@ -14,7 +14,7 @@ import { tokens } from '../../theme';
 
 export function JobDetail() {
   const { jobs, applications, getRubric, publishJob, closeJob } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const scenario = searchParams.get('state');
   const requestedId = searchParams.get('job');
 
