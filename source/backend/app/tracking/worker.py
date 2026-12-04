@@ -4,6 +4,7 @@ import argparse
 import smtplib
 import ssl
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
@@ -19,8 +20,18 @@ from app.tracking.models import ApplicationTrackingToken
 TRACKING_LIFETIME = timedelta(hours=72)
 
 
+@dataclass(frozen=True)
+class TrackingRecipient:
+    email: str
+    reference_code: str
+
+
+class DeliveryUnknown(Exception):
+    """SMTP may have accepted the message without returning a reply."""
+
+
 def send_tracking_email(
-    settings: Settings, application: Application, raw_token: str
+    settings: Settings, application: TrackingRecipient, raw_token: str
 ) -> None:
     link = f"{settings.tracking_page_url}#token={raw_token}"
     message = EmailMessage()
@@ -37,7 +48,17 @@ def send_tracking_email(
             smtp.starttls(context=ssl.create_default_context())
         if settings.smtp_username:
             smtp.login(settings.smtp_username, settings.smtp_password or "")
-        smtp.send_message(message)
+        try:
+            smtp.send_message(message)
+        except (
+            smtplib.SMTPResponseException,
+            smtplib.SMTPRecipientsRefused,
+            smtplib.SMTPNotSupportedError,
+        ):
+            raise
+        except OSError as exc:
+            # The connection can break after the server accepted DATA.
+            raise DeliveryUnknown from exc
 
 
 def process_initial_email(
@@ -61,22 +82,36 @@ def process_initial_email(
         work, application = row
         raw_token = generate_token()
         now = datetime.now(timezone.utc)
+        digest = hash_token(raw_token)
         token = ApplicationTrackingToken(
-            token_hash=hash_token(raw_token),
+            token_hash=digest,
             application_id=application.id,
             issued_at=now,
             expires_at=now + TRACKING_LIFETIME,
         )
         db.add(token)
-        db.flush()
-        try:
-            send_tracking_email(settings, application, raw_token)
-        except (OSError, smtplib.SMTPException, ValueError):
-            db.delete(token)
-            work.status = "Failed"
-        else:
-            work.status = "Sent"
-        return application.reference_code, work.status
+        # Commit the usable token and claim together before contacting SMTP.
+        # If this process stops before recording the result, Unknown remains
+        # visible for reconciliation and is never automatically sent again.
+        work.status = "Unknown"
+        work_key = (work.application_id, work.kind)
+        recipient = TrackingRecipient(application.email, application.reference_code)
+
+    try:
+        send_tracking_email(settings, recipient, raw_token)
+    except DeliveryUnknown:
+        return recipient.reference_code, "Unknown"
+    except (OSError, smtplib.SMTPException, ValueError):
+        delivery_status = "Failed"
+    else:
+        delivery_status = "Sent"
+
+    with db.begin():
+        work = db.get(ApplicationWorkItem, work_key, with_for_update=True)
+        work.status = delivery_status
+        if delivery_status == "Failed":
+            db.delete(db.get(ApplicationTrackingToken, digest))
+    return recipient.reference_code, delivery_status
 
 
 def main() -> None:
