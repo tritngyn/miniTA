@@ -1,0 +1,115 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
+import { ApiError } from '../api/client';
+import { authApi } from '../api/auth';
+import type { LoginRequest, SessionResponse, StaffUser } from '../api/types';
+
+export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'error';
+
+interface AuthState {
+  status: AuthStatus;
+  user: StaffUser | null;
+  csrfToken: string | null;
+  error: ApiError | null;
+}
+
+interface AuthContextValue extends AuthState {
+  refreshSession: () => Promise<void>;
+  login: (credentials: LoginRequest) => Promise<SessionResponse>;
+  logout: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+const initialState: AuthState = { status: 'loading', user: null, csrfToken: null, error: null };
+
+function authenticatedState(session: SessionResponse): AuthState {
+  return { status: 'authenticated', user: session.user, csrfToken: session.csrfToken, error: null };
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<AuthState>(initialState);
+  const location = useLocation();
+  const sessionCheckStarted = useRef(false);
+
+  const refreshSession = useCallback(async () => {
+    setState((current) => ({ ...current, status: 'loading', error: null }));
+    try {
+      setState(authenticatedState(await authApi.getSession()));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setState({ status: 'unauthenticated', user: null, csrfToken: null, error: null });
+      } else {
+        setState({
+          status: 'error',
+          user: null,
+          csrfToken: null,
+          error: error instanceof ApiError ? error : new ApiError(0, { code: 'AUTH_ERROR', message: 'Could not load your session.' }),
+        });
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const prototypeRoute = location.pathname === '/' || location.pathname === '/gallery' || location.pathname.startsWith('/screens/');
+    if (prototypeRoute) {
+      if (!sessionCheckStarted.current) {
+        setState({ status: 'unauthenticated', user: null, csrfToken: null, error: null });
+      }
+      return;
+    }
+    if (!sessionCheckStarted.current) {
+      sessionCheckStarted.current = true;
+      void refreshSession();
+    }
+  }, [location.pathname, refreshSession]);
+
+  const login = useCallback(async (credentials: LoginRequest) => {
+    setState((current) => ({ ...current, status: 'loading', error: null }));
+    try {
+      const session = await authApi.login(credentials);
+      setState(authenticatedState(session));
+      return session;
+    } catch (error) {
+      const apiError = error instanceof ApiError
+        ? error
+        : new ApiError(0, { code: 'AUTH_ERROR', message: 'Sign in could not be completed. Try again.' });
+      setState({
+        status: apiError.status === 401 ? 'unauthenticated' : 'error',
+        user: null,
+        csrfToken: null,
+        error: apiError,
+      });
+      throw apiError;
+    }
+  }, []);
+
+  const logout = useCallback(async () => {
+    if (!state.csrfToken) {
+      setState({ status: 'unauthenticated', user: null, csrfToken: null, error: null });
+      return;
+    }
+    try {
+      const result = await authApi.logout(state.csrfToken);
+      if (!result.ok) {
+        throw new ApiError(502, { code: 'LOGOUT_FAILED', message: 'The server did not confirm sign out.' });
+      }
+      setState({ status: 'unauthenticated', user: null, csrfToken: null, error: null });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setState({ status: 'unauthenticated', user: null, csrfToken: null, error: null });
+        return;
+      }
+      throw error;
+    }
+  }, [state.csrfToken]);
+
+  const value = useMemo<AuthContextValue>(() => ({ ...state, refreshSession, login, logout }), [state, refreshSession, login, logout]);
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const context = useContext(AuthContext);
+  if (!context) throw new Error('useAuth must be used within AuthProvider.');
+  return context;
+}
