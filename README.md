@@ -6,7 +6,7 @@ Introduction to Software Engineering project — **Mini Talent Assessment** is a
 
 - `source/frontend/` — Prototype & ứng dụng React + TypeScript + Vite + MUI
 - `source/backend/` — Backend FastAPI + SQLAlchemy + Alembic + PostgreSQL
-- `docs/` — Tài liệu thiết kế, sơ đồ và [API contract](docs/api-contract.md)
+- `docs/` — Tài liệu thiết kế và sơ đồ
 - `pa/` — Hồ sơ các mốc PA0–PA5
 - `docker-compose.yml` — PostgreSQL + FastAPI API cho môi trường local
 
