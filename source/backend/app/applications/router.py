@@ -14,13 +14,16 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.applications.models import ACTIVE_APPLICATION, Application, ApplicationWorkItem
 from app.applications.pdf import MAX_CV_BYTES, validate_cv
+from app.applications.upload_limit import BoundedUploadRoute
 from app.config import get_settings
 from app.db import get_db
 from app.errors import AppError
 from app.jobs.models import Job
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/public/jobs", tags=["public-jobs"])
+router = APIRouter(
+    prefix="/api/public/jobs", tags=["public-jobs"], route_class=BoundedUploadRoute
+)
 
 
 class ScreeningAnswer(BaseModel):

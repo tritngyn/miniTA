@@ -118,3 +118,52 @@ def test_workers_do_not_send_the_same_job(monkeypatch, queued_application):
         release.set()
         background.join(timeout=5)
     assert results == [(reference, "Sent")]
+
+
+def test_smtp_disconnect_preserves_delivered_link(client, monkeypatch, queued_application):
+    reference = queued_application
+    sent = []
+
+    class DisconnectAfterData:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def send_message(self, message):
+            token = message.get_content().split("#token=", 1)[1].splitlines()[0]
+            # A separate session must see the token while SMTP is in progress.
+            with SessionLocal() as db:
+                assert db.get(ApplicationTrackingToken, hash_token(token)) is not None
+            sent.append(token)
+            raise worker.smtplib.SMTPServerDisconnected("reply lost after DATA")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(worker.smtplib, "SMTP", DisconnectAfterData)
+    assert process(reference) == (reference, "Unknown")
+    assert process(reference) is None
+    response = client.post("/api/public/tracking/view", json={"token": sent[0]})
+    assert response.status_code == 200
+    assert response.json()["referenceCode"] == reference
+
+
+def test_commit_failure_after_smtp_preserves_token(client, monkeypatch, queued_application):
+    from sqlalchemy import event
+
+    reference = queued_application
+    sent = []
+    monkeypatch.setattr(worker, "send_tracking_email", lambda _, app, raw: sent.append(raw))
+    with SessionLocal() as db:
+        @event.listens_for(db, "before_commit")
+        def fail_final_commit(session):
+            if sent:
+                raise RuntimeError("test: status commit interrupted")
+
+        with pytest.raises(RuntimeError, match="status commit interrupted"):
+            worker.process_initial_email(db, Settings(), reference)
+
+    with SessionLocal() as db:
+        assert db.get(ApplicationWorkItem, (reference, "Email")).status == "Unknown"
+    assert process(reference) is None
+    response = client.post("/api/public/tracking/view", json={"token": sent[0]})
+    assert response.status_code == 200
