@@ -24,6 +24,13 @@ services:
       CV_STORAGE_DIR: /var/lib/minita/cvs
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-minita}:${POSTGRES_PASSWORD:-minita}@db:5432/${POSTGRES_DB:-minita}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM: ${SMTP_FROM:-miniTA <no-reply@example.com>}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      TRACKING_PAGE_URL: ${TRACKING_PAGE_URL:-http://localhost:8000/api/public/tracking}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
@@ -42,6 +49,11 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    ports:
+      - "127.0.0.1:${MAILPIT_HTTP_PORT:-8025}:8025"
 
 volumes:
   pgdata:
