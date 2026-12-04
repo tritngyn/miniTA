@@ -21,10 +21,13 @@ services:
       dockerfile: Dockerfile
     environment:
       APP_ENV: ${APP_ENV:-local}
+      CV_STORAGE_DIR: /var/lib/minita/cvs
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-minita}:${POSTGRES_PASSWORD:-minita}@db:5432/${POSTGRES_DB:-minita}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
     ports:
       - "${API_PORT:-8000}:8000"
+    volumes:
+      - cvdata:/var/lib/minita/cvs
     depends_on:
       db:
         condition: service_healthy
@@ -42,3 +45,4 @@ services:
 
 volumes:
   pgdata:
+  cvdata:

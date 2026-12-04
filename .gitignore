@@ -26,3 +26,6 @@ storage/
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+# Local private CV storage
+private-cvs/

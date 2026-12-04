@@ -6,6 +6,7 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     app_name: str = "miniTA API"
+    cv_storage_dir: str = "private-cvs"
     app_env: str = "local"
     database_url: str = "postgresql+psycopg://minita:minita@localhost:5432/minita"
     cors_origins: str = "http://localhost:5173"
