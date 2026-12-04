@@ -35,6 +35,22 @@ npm run dev          # http://localhost:5173  (redirects to /gallery)
 bundled Chromium is missing, the scripts fall back to the installed Chrome channel
 (`PLAYWRIGHT_CHANNEL=edge` switches to Edge).
 
+## API and mock mode
+
+The API client uses the same-origin `/api` base path and server-managed staff sessions. The
+default mode is `real`; API failures are returned as errors and never replaced with fixture
+successes. To use the existing shared fixtures during frontend development, explicitly set
+`VITE_API_MODE=mock` before starting Vite. In PowerShell:
+
+```powershell
+$env:VITE_API_MODE = 'mock'
+npm run dev
+```
+
+Mock authentication uses the existing demo users and the password `secret-demo`. Mock sessions
+and CSRF values exist only in memory and reset on reload. Clear `VITE_API_MODE` or set it to
+`real` to use the backend.
+
 ## Screens and scenarios
 
 | Route | Screen | Scenarios |
