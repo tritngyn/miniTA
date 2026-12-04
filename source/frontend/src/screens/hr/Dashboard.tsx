@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Table from '@mui/material/Table';
@@ -30,7 +30,7 @@ const BUCKETS = [
 
 export function Dashboard() {
   const { jobs, applications } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const scenario = searchParams.get('state');
 
   const [jobFilter, setJobFilter] = useState(scenario === 'empty' ? 'JOB-PMM' : 'all');

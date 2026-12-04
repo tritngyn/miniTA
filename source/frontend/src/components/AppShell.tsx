@@ -6,9 +6,9 @@ import type { ReactNode } from 'react';
 import { tokens } from '../theme';
 
 const navItems = [
-  { to: '/screens/SCR-21', label: 'Dashboard', icon: AssessmentOutlinedIcon },
-  { to: '/screens/SCR-06', label: 'Job postings', icon: WorkOutlineIcon },
-  { to: '/screens/SCR-04', label: 'Applicants', icon: BadgeOutlinedIcon },
+  { to: '/dashboard', label: 'Dashboard', icon: AssessmentOutlinedIcon },
+  { to: '/jobs', label: 'Job postings', icon: WorkOutlineIcon },
+  { to: '/applicants', label: 'Applicants', icon: BadgeOutlinedIcon },
 ];
 
 interface HrShellProps {

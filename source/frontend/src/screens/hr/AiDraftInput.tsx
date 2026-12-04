@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenNavigate, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import { HrShell } from '../../components/AppShell';
@@ -12,8 +12,8 @@ import { tokens } from '../../theme';
 
 export function AiDraftInput() {
   const { jobs } = useDemo();
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
+  const [searchParams] = useScreenSearchParams();
+  const navigate = useScreenNavigate();
   const scenario = searchParams.get('state');
   const job = jobs.find((item) => item.id === (searchParams.get('job') ?? 'JOB-FE')) ?? jobs[0];
 

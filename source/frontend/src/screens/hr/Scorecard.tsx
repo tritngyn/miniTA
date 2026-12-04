@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import Radio from '@mui/material/Radio';
 import RadioGroup from '@mui/material/RadioGroup';
@@ -49,9 +50,10 @@ const SCALE = [
 
 export function Scorecard() {
   const { applications, jobs } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
+  const location = useLocation();
   const state = searchParams.get('state');
-  const isHiringManager = state === 'hiring-manager';
+  const isHiringManager = state === 'hiring-manager' || location.pathname.startsWith('/hiring-manager/');
   const application =
     applications.find((item) => item.id === (searchParams.get('application') ?? (isHiringManager ? 'APP-1046' : 'APP-1041'))) ??
     (isHiringManager ? undefined : applications.find((item) => item.id === 'APP-1041') ?? applications[0]);

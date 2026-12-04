@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
@@ -42,7 +42,7 @@ interface RubricBuilderProps {
 
 export function RubricBuilder({ forceState, initialRubric, aiReview = false, idPrefix, heading }: RubricBuilderProps = {}) {
   const { jobs, getRubric, saveRubricDraft, approveRubric } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const initialError = forceState === 'error' || searchParams.get('state') === 'error';
   const aiDraft = aiReview || searchParams.get('origin') === 'ai-draft';
   const fieldPrefix: string = idPrefix ?? (forceState === 'error' ? 'scr09' : aiReview ? 'scr11' : 'scr08');
