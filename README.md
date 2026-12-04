@@ -75,3 +75,29 @@ npm ci
 npm run typecheck
 npm run dev
 ```
+
+## Local tracking email (F05)
+
+Keep the existing PostgreSQL and CV volumes. Run from the repository root:
+
+```powershell
+docker compose up -d --build api mailpit
+docker compose exec api alembic upgrade head
+docker compose exec api python -m app.tracking.worker --reference "<referenceCode>"
+```
+
+Use a reference from a submission with queued Email work. Omitting `--reference`
+processes the oldest available queued email. Open the local Mailpit inbox at
+http://localhost:8025 and open the tracking link in the captured message.
+The worker command processes one item per invocation. `TRACKING_PAGE_URL`
+defaults to the local API landing page and can point to the Candidate frontend
+when its fragment-based tracking page is connected.
+
+To simulate SMTP failure, use a separate queued reference and an unreachable port:
+
+```powershell
+docker compose exec -e SMTP_PORT=1 api python -m app.tracking.worker --reference "<other referenceCode>"
+```
+
+This records `Failed` for that work item. Replacement and Recruiter resend are
+separate flows.

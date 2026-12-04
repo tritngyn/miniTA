@@ -10,6 +10,13 @@ class Settings(BaseSettings):
     app_env: str = "local"
     database_url: str = "postgresql+psycopg://minita:minita@localhost:5432/minita"
     cors_origins: str = "http://localhost:5173"
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    smtp_from: str = "miniTA <no-reply@example.com>"
+    smtp_starttls: bool = False
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    tracking_page_url: str = "http://localhost:8000/api/public/tracking"
 
     model_config = SettingsConfigDict(
         env_file=".env",

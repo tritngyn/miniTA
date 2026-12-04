@@ -9,6 +9,7 @@ from app.db import check_db_connection
 from app.errors import error_payload, register_exception_handlers
 from app.jobs.router import router as public_jobs_router
 from app.jobs.staff_router import router as staff_jobs_router
+from app.tracking.router import router as tracking_router
 
 
 def create_app() -> FastAPI:
@@ -40,6 +41,7 @@ def create_app() -> FastAPI:
     app.include_router(staff_jobs_router)
     app.include_router(public_jobs_router)
     app.include_router(applications_router)
+    app.include_router(tracking_router)
 
     @app.get("/api/health", tags=["system"])
     def health() -> dict[str, str]:

@@ -195,3 +195,9 @@
 - `POST /api/public/tracking/view` — Body: `{ "token": "..." }` → trả về thông tin liên hệ snapshot đã nộp và `officialStatus` (không lộ dữ liệu review nội bộ).
 - `POST /api/public/tracking/request-replacement` — Body: `{ "email": "...", "jobSlug": "..." }` → phản hồi đồng nhất, gửi challenge 15 phút nếu khớp.
 - `POST /api/public/tracking/confirm-replacement` — Body: `{ "challengeToken": "..." }` → lên lịch cấp link tracking mới.
+
+### F05 initial delivery and tracking
+
+- `POST /api/public/tracking/view` returns `referenceCode`, `fullName`, `email`, `phone`, and `officialStatus`. Invalid or revoked links return `404 INVALID_TRACKING_LINK`. Links at or beyond the 72-hour expiry return `410 TRACKING_LINK_EXPIRED`.
+- The email link uses `#token=…`. The Candidate page extracts the fragment and sends the token in the JSON body. Local Compose targets the API's minimal tracking page until the Candidate UI is integrated.
+- `GET /api/applications/{applicationId}/email-delivery` requires a Recruiter session and returns only `emailDeliveryStatus` (`Queued`, `Sent`, or `Failed`).
