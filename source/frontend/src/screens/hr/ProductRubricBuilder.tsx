@@ -1,0 +1,243 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import AddIcon from '@mui/icons-material/Add';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import IconButton from '@mui/material/IconButton';
+import MenuItem from '@mui/material/MenuItem';
+import { ApiError } from '../../api/client';
+import { jobsApi } from '../../api/jobs';
+import type { CriterionType, JobResponse, RubricCriterionInput, ScreeningQuestionInput } from '../../api/types';
+import { useAuth } from '../../auth/AuthProvider';
+import { Callout } from '../../components/Callout';
+import { Field } from '../../components/FormField';
+import { HrShell } from '../../components/AppShell';
+import { PageHeader, Section } from '../../components/PageHeader';
+import { Surface } from '../../components/Surface';
+import { JobStatusBadge } from '../../components/StatusBadge';
+import { useScreenSearchParams } from '../../routing';
+import { tokens } from '../../theme';
+
+interface CriterionDraft {
+  id?: string;
+  name: string;
+  criterionType: CriterionType;
+  weight: string;
+  minMonths: string;
+}
+
+interface QuestionDraft {
+  id?: string;
+  prompt: string;
+  isRequired: boolean;
+  displayOrder?: number;
+}
+
+const newCriterion = (): CriterionDraft => ({ name: '', criterionType: 'required_skill', weight: '', minMonths: '' });
+const toCents = (value: string): number | null => {
+  const normalized = value.trim();
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
+  const numeric = Number(normalized);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  return Math.round(numeric * 100);
+};
+const messageFor = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed. Try again.';
+
+export function ProductRubricBuilder() {
+  const [searchParams] = useScreenSearchParams();
+  const jobId = searchParams.get('job');
+  const validationScenario = searchParams.get('state') === 'error';
+  const { csrfToken } = useAuth();
+  const [job, setJob] = useState<JobResponse | null>(null);
+  const [criteria, setCriteria] = useState<CriterionDraft[]>([]);
+  const [questions, setQuestions] = useState<QuestionDraft[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [savingRubric, setSavingRubric] = useState(false);
+  const [savingQuestions, setSavingQuestions] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [rubricDirty, setRubricDirty] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!jobId) {
+      setError('A job ID is required to edit a rubric.');
+      setLoading(false);
+      return;
+    }
+    jobsApi.get(jobId).then((result) => {
+      if (!active) return;
+      setJob(result);
+      setCriteria((result.rubric?.criteria ?? []).map((criterion) => ({
+        id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
+        weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+      })));
+      setQuestions(result.screeningQuestions.map((question) => ({
+        id: question.id, prompt: question.prompt, isRequired: question.isRequired, displayOrder: question.displayOrder,
+      })));
+    }).catch((cause: unknown) => {
+      if (active) setError(messageFor(cause));
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [jobId]);
+
+  const totalCents = useMemo(() => criteria.reduce((sum, criterion) => sum + (toCents(criterion.weight) ?? 0), 0), [criteria]);
+  const totalWeight = (totalCents / 100).toFixed(2).replace(/\.00$/, '');
+  const weightErrors = criteria.map((criterion) => toCents(criterion.weight) === null ? 'Enter a positive weight with up to two decimal places.' : undefined);
+  const nameErrors = criteria.map((criterion) => criterion.name.trim() ? undefined : 'Enter a criterion description.');
+  const experienceErrors = criteria.map((criterion) => criterion.criterionType !== 'experience' || (/^\d+$/.test(criterion.minMonths) && Number(criterion.minMonths) > 0)
+    ? undefined : 'Enter experience in months (a positive whole number).');
+  const criteriaValid = criteria.length > 0 && weightErrors.every((value) => !value) && nameErrors.every((value) => !value) && experienceErrors.every((value) => !value);
+  const totalValid = totalCents === 10000;
+  const readOnly = Boolean(job && job.status !== 'Draft');
+  const approved = job?.rubric?.status === 'Approved';
+
+  const updateCriterion = (index: number, patch: Partial<CriterionDraft>) => {
+    setCriteria((current) => current.map((criterion, itemIndex) => itemIndex === index ? { ...criterion, ...patch } : criterion));
+    setRubricDirty(true);
+    setNotice(null);
+  };
+
+  const saveRubric = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError(null); setNotice(null); setFieldErrors({});
+    if (!job || readOnly) return;
+    const nextErrors: Record<string, string> = {};
+    if (criteria.length === 0) nextErrors.criteria = 'Add at least one criterion.';
+    criteria.forEach((criterion, index) => {
+      if (!criterion.name.trim()) nextErrors[`name-${index}`] = 'Enter a criterion description.';
+      if (toCents(criterion.weight) === null) nextErrors[`weight-${index}`] = 'Enter a positive weight with up to two decimal places.';
+      if (criterion.criterionType === 'experience' && (!/^\d+$/.test(criterion.minMonths) || Number(criterion.minMonths) < 1)) {
+        nextErrors[`months-${index}`] = 'Enter experience in months (a positive whole number).';
+      }
+    });
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length) return;
+    if (!csrfToken) { setError('Your session is missing its CSRF token. Sign in again before saving.'); return; }
+    const body: RubricCriterionInput[] = criteria.map((criterion, index) => ({
+      ...(criterion.id ? { id: criterion.id } : {}), name: criterion.name.trim(),
+      criterionType: criterion.criterionType, weight: criterion.weight.trim(),
+      ...(criterion.criterionType === 'experience' ? { minMonths: Number(criterion.minMonths) } : {}), displayOrder: index + 1,
+    }));
+    setSavingRubric(true);
+    try {
+      const updated = await jobsApi.updateRubric(job.id, { criteria: body }, csrfToken);
+      setJob(updated);
+      setCriteria((updated.rubric?.criteria ?? []).map((criterion) => ({
+        id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
+        weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+      })));
+      setRubricDirty(false);
+      setNotice(approved ? 'Rubric changes saved. Approval is required again before this rubric can be used.' : 'Rubric draft saved. Approve it explicitly when the weights total exactly 100%.');
+    } catch (cause) {
+      setError(messageFor(cause));
+      if (cause instanceof ApiError) setFieldErrors(cause.fieldErrors);
+    } finally { setSavingRubric(false); }
+  };
+
+  const approveRubric = async () => {
+    if (!job || readOnly || !csrfToken || rubricDirty || !criteriaValid || !totalValid) return;
+    setApproving(true); setError(null); setNotice(null);
+    try {
+      const updated = await jobsApi.approveRubric(job.id, csrfToken);
+      setJob(updated);
+      setNotice(updated.rubric?.status === 'Approved' ? 'Rubric approved.' : 'The server did not confirm rubric approval.');
+    } catch (cause) {
+      setError(messageFor(cause));
+      if (cause instanceof ApiError) setFieldErrors(cause.fieldErrors);
+    } finally { setApproving(false); }
+  };
+
+  const saveQuestions = async () => {
+    if (!job || readOnly) return;
+    const blankIndex = questions.findIndex((question) => !question.prompt.trim());
+    if (blankIndex >= 0) { setFieldErrors({ [`question-${blankIndex}`]: 'Enter a screening question.' }); return; }
+    if (!csrfToken) { setError('Your session is missing its CSRF token. Sign in again before saving.'); return; }
+    setSavingQuestions(true); setError(null); setNotice(null); setFieldErrors({});
+    const body: ScreeningQuestionInput[] = questions.map((question, index) => ({
+      ...(question.id ? { id: question.id } : {}), prompt: question.prompt.trim(), isRequired: question.isRequired, displayOrder: index + 1,
+    }));
+    try {
+      const updated = await jobsApi.update(job.id, { screeningQuestions: body }, csrfToken);
+      setJob(updated);
+      setQuestions(updated.screeningQuestions.map((question) => ({ id: question.id, prompt: question.prompt, isRequired: question.isRequired, displayOrder: question.displayOrder })));
+      setNotice('Screening questions saved.');
+    } catch (cause) {
+      setError(messageFor(cause));
+      if (cause instanceof ApiError) setFieldErrors(cause.fieldErrors);
+    } finally { setSavingQuestions(false); }
+  };
+
+  if (loading) return <HrShell breadcrumb="Job postings"><p role="status">Loading rubric…</p></HrShell>;
+  if (error && !job) return <HrShell breadcrumb="Job postings"><Callout variant="error" role="alert" title="Could not load rubric">{error}</Callout></HrShell>;
+  if (!job) return <HrShell breadcrumb="Job postings"><Callout variant="error" role="alert" title="Rubric unavailable">Job details were not returned.</Callout></HrShell>;
+
+  return (
+    <HrShell breadcrumb={<span><RouterLink to="/jobs">Job postings</RouterLink> / <RouterLink to={`/jobs/${encodeURIComponent(job.id)}`}>{job.title}</RouterLink> / Rubric</span>}>
+      <PageHeader title="Manual rubric builder" description="Define job-specific evaluation criteria, weights and candidate screening questions." actions={<Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>Back to job</Button>} />
+      <div style={{ marginBottom: 20, display: 'flex', gap: 12, alignItems: 'center' }}><JobStatusBadge status={job.status} /><span style={{ color: tokens.textSecondary, fontSize: 14 }}>{job.rubric?.status ?? 'No rubric saved'}</span></div>
+      {error ? <div style={{ marginBottom: 16 }}><Callout variant="error" role="alert" title="Rubric request failed">{error}</Callout></div> : null}
+      {notice ? <div style={{ marginBottom: 16 }}><Callout variant="success" role="status">{notice}</Callout></div> : null}
+      {validationScenario ? <Alert severity="error" role="alert" sx={{ mb: 2 }}>Correct invalid weights and make the total exactly 100% before approval.</Alert> : null}
+      {readOnly ? <Alert severity="info" sx={{ mb: 2 }}>Rubrics are read-only after publication or closure.</Alert> : null}
+      {approved && !readOnly ? <Alert severity="info" sx={{ mb: 2 }}>This rubric is approved. Saving edits will return it to Draft and require explicit re-approval.</Alert> : null}
+
+      <Section title="Evaluation criteria" description="Every criterion has a positive percentage weight. Weights must total exactly 100% before approval." id="manual-rubric-criteria">
+        <Surface>
+          <Box component="form" noValidate onSubmit={(event) => void saveRubric(event)} aria-busy={savingRubric}>
+            {criteria.length === 0 ? <p style={{ marginTop: 0, color: tokens.textSecondary }}>No criteria yet. Add a criterion to start this job’s rubric.</p> : null}
+            <div style={{ display: 'grid', gap: 16 }}>
+              {criteria.map((criterion, index) => (
+                <Box key={criterion.id ?? `new-${index}`} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'minmax(220px, 1.5fr) minmax(180px, 1fr) 130px 140px 44px' }, gap: 1.5, alignItems: 'start', pb: 1.75, borderBottom: `1px solid ${tokens.border}` }}>
+                  <Field id={`criterion-description-${index}`} label="Criterion description" required value={criterion.name} disabled={readOnly} onChange={(event) => updateCriterion(index, { name: event.target.value })} error={Boolean(fieldErrors[`name-${index}`] || fieldErrors[`criteria.${index}`])} helperText={fieldErrors[`name-${index}`] ?? fieldErrors[`criteria.${index}`]} />
+                  <Field id={`criterion-type-${index}`} select label="Criterion type" value={criterion.criterionType} disabled={readOnly} onChange={(event) => updateCriterion(index, { criterionType: event.target.value as CriterionType })}>
+                    <MenuItem value="required_skill">Required skill</MenuItem><MenuItem value="preferred_skill">Preferred skill</MenuItem><MenuItem value="experience">Experience</MenuItem>
+                  </Field>
+                  <Field id={`criterion-weight-${index}`} label="Weight (%)" required value={criterion.weight} disabled={readOnly} inputProps={{ inputMode: 'decimal' }} onChange={(event) => updateCriterion(index, { weight: event.target.value })} error={Boolean(fieldErrors[`weight-${index}`] || weightErrors[index])} helperText={fieldErrors[`weight-${index}`] ?? weightErrors[index] ?? 'Positive'} />
+                  {criterion.criterionType === 'experience' ? <Field id={`criterion-months-${index}`} label="Minimum months" required value={criterion.minMonths} disabled={readOnly} inputProps={{ inputMode: 'numeric' }} onChange={(event) => updateCriterion(index, { minMonths: event.target.value })} error={Boolean(fieldErrors[`months-${index}`] || experienceErrors[index])} helperText={fieldErrors[`months-${index}`] ?? experienceErrors[index] ?? 'Whole number'} /> : <div />}
+                  {!readOnly ? <IconButton aria-label={`Remove criterion ${index + 1}`} onClick={() => { setCriteria((current) => current.filter((_, itemIndex) => itemIndex !== index)); setRubricDirty(true); }}><DeleteOutlineIcon /></IconButton> : null}
+                </Box>
+              ))}
+            </div>
+            {fieldErrors.criteria ? <p role="alert" style={{ color: tokens.danger }}>{fieldErrors.criteria}</p> : null}
+            <div aria-live="polite" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 16, color: totalValid ? tokens.success : tokens.danger }}>
+              <strong>Total weight: {totalWeight}%</strong>
+              <span>{totalValid ? 'Weights total exactly 100%.' : 'Adjust the criteria weights so the total equals exactly 100%.'}</span>
+            </div>
+            {!readOnly ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 18 }}>
+              <Button type="button" variant="outlined" startIcon={<AddIcon />} onClick={() => { setCriteria((current) => [...current, newCriterion()]); setRubricDirty(true); }}>Add criterion</Button>
+              <Button type="submit" variant="contained" disabled={savingRubric || !criteriaValid}>{savingRubric ? 'Saving…' : 'Save rubric draft'}</Button>
+              <Button type="button" variant="outlined" onClick={() => void approveRubric()} disabled={approving || savingRubric || rubricDirty || !criteriaValid || !totalValid || !job.rubric || approved}>{approving ? 'Approving…' : approved ? 'Approved' : 'Approve rubric'}</Button>
+            </div> : null}
+            {rubricDirty && !readOnly ? <p role="status" style={{ color: tokens.textSecondary, fontSize: 13 }}>Save your rubric changes before approval.</p> : null}
+          </Box>
+        </Surface>
+      </Section>
+
+      <Section title="Candidate screening questions" description="These questions are job application fields, separate from rubric scoring criteria." id="screening-questions">
+        <Surface>
+          {questions.length === 0 ? <p style={{ marginTop: 0, color: tokens.textSecondary }}>No screening questions added.</p> : null}
+          <div style={{ display: 'grid', gap: 16 }}>
+            {questions.map((question, index) => (
+              <Box key={question.id ?? `question-${index}`} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr auto', md: '1fr auto auto' }, gap: 1.5, alignItems: 'start' }}>
+                <Field id={`screening-question-${index}`} label={`Question ${index + 1}`} required multiline minRows={2} value={question.prompt} disabled={readOnly} onChange={(event) => setQuestions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, prompt: event.target.value } : item))} error={Boolean(fieldErrors[`question-${index}`])} helperText={fieldErrors[`question-${index}`]} />
+                <FormControlLabel control={<Checkbox checked={question.isRequired} disabled={readOnly} onChange={(event) => setQuestions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, isRequired: event.target.checked } : item))} />} label="Required" />
+                {!readOnly ? <IconButton aria-label={`Remove question ${index + 1}`} onClick={() => setQuestions((current) => current.filter((_, itemIndex) => itemIndex !== index))}><DeleteOutlineIcon /></IconButton> : null}
+              </Box>
+            ))}
+          </div>
+          {!readOnly ? <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
+            <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setQuestions((current) => [...current, { prompt: '', isRequired: true }])}>Add question</Button>
+            <Button variant="contained" onClick={() => void saveQuestions()} disabled={savingQuestions}>{savingQuestions ? 'Saving…' : 'Save questions'}</Button>
+          </div> : null}
+        </Surface>
+      </Section>
+    </HrShell>
+  );
+}

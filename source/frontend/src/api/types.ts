@@ -57,7 +57,7 @@ export interface RubricCriterionInput {
 export interface RubricCriterionResponse {
   id: string;
   name: string;
-  criterionType: string;
+  criterionType: CriterionType;
   weight: string;
   minMonths: number | null;
   displayOrder: number;

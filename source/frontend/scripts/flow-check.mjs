@@ -186,7 +186,7 @@ try {
     await page.getByRole('button', { name: 'Save assignments' }).click();
     await page.getByText('Hiring Manager assignment saved. Job status and rubric remain unchanged.').waitFor();
     await page.getByText('Published', { exact: true }).first().waitFor();
-    await page.getByText('Approved', { exact: true }).waitFor();
+    await page.getByText('Approved', { exact: true }).first().waitFor();
     await page.getByText('Lena Fischer → Marco Silva', { exact: true }).waitFor();
 
     await page.getByLabel('Marco Silva (marco.silva@example.com)').uncheck();
@@ -209,6 +209,120 @@ try {
     await page.getByRole('button', { name: 'Save assignments' }).click();
     await page.getByText('Hiring Manager assignment saved. Job status and rubric remain unchanged.').waitFor();
     await page.getByText('Draft', { exact: true }).first().waitFor();
+  });
+
+  await check('product rubric: add, edit and remove criteria; save then explicitly approve a 100% rubric', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD/rubric');
+    await page.getByRole('heading', { name: 'Manual rubric builder' }).waitFor();
+    await page.getByRole('button', { name: 'Add criterion' }).click();
+    await page.getByRole('button', { name: 'Add criterion' }).click();
+    await page.locator('#criterion-description-0').fill('React and TypeScript');
+    await page.locator('#criterion-weight-0').fill('60');
+    await page.locator('#criterion-description-1').fill('Relevant experience');
+    await page.locator('#criterion-type-1').click();
+    await page.getByRole('option', { name: 'Experience' }).click();
+    await page.locator('#criterion-months-1').fill('24');
+    await page.locator('#criterion-weight-1').fill('40');
+    await page.getByRole('button', { name: 'Add criterion' }).click();
+    await page.getByRole('button', { name: 'Remove criterion 3' }).click();
+    await page.getByText('Total weight: 100%').waitFor();
+    assert(await page.getByRole('button', { name: 'Approve rubric' }).isDisabled(), 'approval must wait until draft is saved');
+    await page.getByRole('button', { name: 'Save rubric draft' }).click();
+    await page.getByText('Rubric draft saved. Approve it explicitly when the weights total exactly 100%.').waitFor();
+    await page.getByRole('button', { name: 'Approve rubric' }).click();
+    await page.getByText('Rubric approved.').waitFor();
+    await page.getByText('Approved', { exact: true }).first().waitFor();
+  });
+
+  await check('product rubric: reject 99%, 101%, blank, zero and negative weights', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD/rubric');
+    await page.getByRole('button', { name: 'Add criterion' }).click();
+    await page.getByRole('button', { name: 'Add criterion' }).click();
+    await page.locator('#criterion-description-0').fill('Core skills');
+    await page.locator('#criterion-weight-0').fill('60');
+    await page.locator('#criterion-description-1').fill('Experience');
+    await page.locator('#criterion-weight-1').fill('39');
+    await page.getByText('Total weight: 99%').waitFor();
+    assert(await page.getByRole('button', { name: 'Approve rubric' }).isDisabled(), '99% must not be approvable');
+    await page.locator('#criterion-weight-1').fill('41');
+    await page.getByText('Total weight: 101%').waitFor();
+    assert(await page.getByRole('button', { name: 'Approve rubric' }).isDisabled(), '101% must not be approvable');
+    for (const value of ['0', '-1', '']) {
+      await page.locator('#criterion-weight-1').fill(value);
+      await page.getByText('Enter a positive weight with up to two decimal places.').waitFor();
+      assert(await page.getByRole('button', { name: 'Save rubric draft' }).isDisabled(), `weight ${JSON.stringify(value)} must not be saved`);
+    }
+  });
+
+  await check('product SCR-09: direct validation scenario shows corrective weight guidance', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD/rubric?state=error');
+    await page.getByText('Correct invalid weights and make the total exactly 100% before approval.').waitFor();
+  });
+
+  await check('product rubric: approved Draft edits reset to Draft and require re-approval', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD/rubric');
+    await page.getByRole('button', { name: 'Add criterion' }).click();
+    await page.locator('#criterion-description-0').fill('Job-specific skills');
+    await page.locator('#criterion-weight-0').fill('100');
+    await page.getByRole('button', { name: 'Save rubric draft' }).click();
+    await page.getByRole('button', { name: 'Approve rubric' }).click();
+    await page.getByText('Rubric approved.').waitFor();
+    await page.locator('#criterion-description-0').fill('Updated skills');
+    await page.getByRole('button', { name: 'Save rubric draft' }).click();
+    await page.getByText('Rubric changes saved. Approval is required again before this rubric can be used.').waitFor();
+    await page.getByText('Draft', { exact: true }).first().waitFor();
+    assert(await page.getByRole('button', { name: 'Approve rubric' }).isEnabled(), 'saved edit must require a new explicit approval');
+    await page.getByRole('button', { name: 'Approve rubric' }).click();
+    await page.getByText('Rubric approved.').waitFor();
+  });
+
+  await check('product rubric: screening questions save required flags; Published and Closed rubrics are read-only', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD/rubric');
+    await page.getByRole('button', { name: 'Add question' }).click();
+    await page.locator('#screening-question-0').fill('What project best shows your relevant experience?');
+    await page.getByLabel('Required').uncheck();
+    await page.getByRole('button', { name: 'Save questions' }).click();
+    await page.getByText('Screening questions saved.').waitFor();
+    await spaGo('/jobs/JOB-PD/rubric');
+    assert(!(await page.getByLabel('Required').isChecked()), 'the optional screening question setting should persist');
+    await spaGo('/jobs/JOB-UIX/rubric');
+    await page.getByText('Rubrics are read-only after publication or closure.').waitFor();
+    assert(await page.locator('#criterion-description-0').isDisabled(), 'Published rubric criteria must be disabled');
+    assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'Published rubric must not expose save');
+    await spaGo('/jobs/JOB-PMM/rubric');
+    await page.getByText('Rubrics are read-only after publication or closure.').waitFor();
+    assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'Closed rubric must not expose save');
+  });
+
+  await check('product rubric: each job has an independent rubric instance', async () => {
+    await productLogin();
+    const createJob = async (title) => {
+      await spaGo('/jobs/new');
+      await page.locator('#job-title').fill(title);
+      await page.locator('#job-description-input').fill(`Description for ${title}.`);
+      await page.getByRole('button', { name: 'Save as draft' }).click();
+      await page.waitForURL(/\/jobs\/mock-job-/);
+      const jobId = new URL(page.url()).pathname.split('/').at(-1);
+      await spaGo(`/jobs/${jobId}/rubric`);
+      await page.getByRole('button', { name: 'Add criterion' }).click();
+      await page.locator('#criterion-description-0').fill(`${title} criterion`);
+      await page.locator('#criterion-weight-0').fill('100');
+      await page.getByRole('button', { name: 'Save rubric draft' }).click();
+      return jobId;
+    };
+    const firstJob = await createJob('Independent Rubric One');
+    const secondJob = await createJob('Independent Rubric Two');
+    await spaGo(`/jobs/${firstJob}/rubric`);
+    await page.locator('#criterion-description-0').waitFor();
+    assert(await page.locator('#criterion-description-0').inputValue() === 'Independent Rubric One criterion', 'first job must retain its own rubric');
+    await spaGo(`/jobs/${secondJob}/rubric`);
+    await page.locator('#criterion-description-0').waitFor();
+    assert(await page.locator('#criterion-description-0').inputValue() === 'Independent Rubric Two criterion', 'second job must retain its own rubric');
   });
 
   await check('login: empty submit shows field errors', async () => {

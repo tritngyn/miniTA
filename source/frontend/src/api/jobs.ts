@@ -7,6 +7,7 @@ import type {
   JobCreateRequest,
   JobResponse,
   JobUpdateRequest,
+  RubricUpdateRequest,
 } from './types';
 
 async function getMockJobsApi() {
@@ -32,6 +33,16 @@ export const jobsApi = {
   async update(jobId: string, input: JobUpdateRequest, csrfToken: string): Promise<JobResponse> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).update(jobId, input);
     return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}`, { method: 'PATCH', body: input, csrfToken });
+  },
+
+  async updateRubric(jobId: string, input: RubricUpdateRequest, csrfToken: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).updateRubric(jobId, input);
+    return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}/rubric`, { method: 'PUT', body: input, csrfToken });
+  },
+
+  async approveRubric(jobId: string, csrfToken: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).approveRubric(jobId);
+    return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}/rubric/approve`, { method: 'POST', csrfToken });
   },
 
   async setAssignments(jobId: string, input: JobAssignmentsRequest, csrfToken: string): Promise<JobResponse> {
