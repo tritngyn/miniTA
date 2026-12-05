@@ -194,8 +194,9 @@ export function ProductJobForm() {
   }, [isNew, jobId]);
 
   const titleError = attempted && !form.title.trim() ? 'Enter a job title.' : undefined;
+  const locationError = attempted && !form.location.trim() ? 'Enter a job location.' : undefined;
   const descriptionError = attempted && !form.description.trim() ? 'Enter a job description.' : undefined;
-  const apiError = error && !fieldErrors.title && !fieldErrors.description ? error : null;
+  const apiError = error && !fieldErrors.title && !fieldErrors.location && !fieldErrors.description ? error : null;
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -204,6 +205,7 @@ export function ProductJobForm() {
     setError(null);
     const nextFieldErrors: Record<string, string> = {};
     if (!form.title.trim()) nextFieldErrors.title = 'Enter a job title.';
+    if (!form.location.trim()) nextFieldErrors.location = 'Enter a job location.';
     if (!form.description.trim()) nextFieldErrors.description = 'Enter a job description.';
     setFieldErrors(nextFieldErrors);
     if (Object.keys(nextFieldErrors).length > 0) return;
@@ -261,7 +263,7 @@ export function ProductJobForm() {
                 {employmentTypes.map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}
               </Field>
             </div>
-            <Field id="job-location" label="Location" value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} />
+            <Field id="job-location" label="Location" required value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} error={Boolean(locationError || fieldErrors.location)} helperText={locationError ?? fieldErrors.location} />
           </div>
         </Section>
         <Section title="Job description" description="The job description shown with the posting." id="job-description">

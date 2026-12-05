@@ -136,6 +136,7 @@ try {
     await page.getByRole('heading', { name: 'Create job posting', exact: true }).waitFor();
     assert(await page.getByRole('button', { name: 'Save as draft' }).count() === 1, 'expected creation mode');
     assert(await page.locator('#job-title').inputValue() === '', 'job title should be empty for a new job');
+    assert(await page.locator('#job-location').inputValue() === '', 'location should be empty for a new job');
     assert(await page.locator('#job-description-input').inputValue() === '', 'job description should be empty for a new job');
   });
 
@@ -148,18 +149,29 @@ try {
     await page.waitForURL('**/jobs/new');
   });
 
-  await check('product jobs: empty and whitespace-only title/description are rejected; new job is Draft', async () => {
+  await check('product jobs: required title, location and description validation; backend Location errors stay inline', async () => {
     await productLogin();
     await spaGo('/jobs/new');
     await page.getByRole('button', { name: 'Save as draft' }).click();
     await page.getByText('Enter a job title.').waitFor();
+    await page.getByText('Enter a job location.').waitFor();
     await page.getByText('Enter a job description.').waitFor();
     await page.locator('#job-title').fill('   ');
+    await page.locator('#job-location').fill('   ');
     await page.locator('#job-description-input').fill('   ');
     await page.getByRole('button', { name: 'Save as draft' }).click();
     await page.getByText('Enter a job title.').waitFor();
+    await page.getByText('Enter a job location.').waitFor();
+    await page.getByText('Enter a job description.').waitFor();
     await page.locator('#job-title').fill('Data Platform Engineer');
     await page.locator('#job-description-input').fill('Build reliable services for the hiring platform.');
+    await page.locator('#job-location').fill('x'.repeat(161));
+    await page.getByRole('button', { name: 'Save as draft' }).click();
+    await page.getByText('Location must be 160 characters or fewer.').waitFor();
+    assert(await page.locator('#job-title').inputValue() === 'Data Platform Engineer', 'title should stay filled after a Location API error');
+    assert(await page.locator('#job-description-input').inputValue() === 'Build reliable services for the hiring platform.', 'description should stay filled after a Location API error');
+    assert(await page.locator('#job-location').inputValue() === 'x'.repeat(161), 'invalid Location should remain available for correction');
+    await page.locator('#job-location').fill('Remote');
     await page.getByRole('button', { name: 'Save as draft' }).click();
     await page.waitForURL(/\/jobs\/mock-job-/);
     await page.getByText('Draft', { exact: true }).first().waitFor();
@@ -304,6 +316,7 @@ try {
     const createJob = async (title) => {
       await spaGo('/jobs/new');
       await page.locator('#job-title').fill(title);
+      await page.locator('#job-location').fill('Remote');
       await page.locator('#job-description-input').fill(`Description for ${title}.`);
       await page.getByRole('button', { name: 'Save as draft' }).click();
       await page.waitForURL(/\/jobs\/mock-job-/);
