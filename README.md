@@ -101,3 +101,12 @@ docker compose exec -e SMTP_PORT=1 api python -m app.tracking.worker --reference
 
 This records `Failed` for that work item. Replacement and Recruiter resend are
 separate flows.
+
+An email work item can also be `Unknown` while SMTP is in progress or when the
+worker cannot establish the result. The tracking token is committed before SMTP.
+If the SMTP reply or final status commit is lost, the link remains usable and
+the one-shot worker does not resend the message automatically.
+
+Public application submissions accept CVs up to exactly 5,000,000 bytes.
+The multipart request limit is 5,065,536 bytes, including fields and framing.
+Requests exceeding that envelope receive `413 UPLOAD_TOO_LARGE`.

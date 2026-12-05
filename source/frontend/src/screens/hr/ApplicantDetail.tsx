@@ -1,4 +1,4 @@
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import { ApplicantHeader } from '../../components/ApplicantHeader';
 import { Section } from '../../components/PageHeader';
@@ -10,7 +10,7 @@ import { statusStyle, tokens } from '../../theme';
 
 export function ApplicantDetail() {
   const { applications, jobs } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const requestedId = searchParams.get('application');
   const scenario = searchParams.get('state');
 

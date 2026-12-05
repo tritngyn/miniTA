@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useProductMode, useScreenNavigate, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -28,15 +28,16 @@ interface FormState {
 
 export function ApplicationForm({ forceError }: { forceError?: boolean } = {}) {
   const { jobs, getRubric, submitApplication } = useDemo();
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
+  const [searchParams] = useScreenSearchParams();
+  const productMode = useProductMode();
+  const navigate = useScreenNavigate();
   const scenario = searchParams.get('state');
   const showErrors = forceError === true || scenario === 'error';
   const duplicateScenario = scenario === 'duplicate';
   const idPrefix = forceError ? 'scr13' : 'scr12';
 
-  const job = jobs.find((item) => item.id === 'JOB-FE');
-  const rubric = getRubric('JOB-FE');
+  const job = jobs.find((item) => item.id === searchParams.get('job')) ?? jobs.find((item) => item.id === 'JOB-FE');
+  const rubric = getRubric(job?.id ?? 'JOB-FE');
   const questions = rubric?.questions ?? [];
 
   const [form, setForm] = useState<FormState>(() => ({
@@ -153,7 +154,7 @@ export function ApplicationForm({ forceError }: { forceError?: boolean } = {}) {
       setDuplicateMessage(result.message);
       return;
     }
-    navigate('/screens/SCR-14');
+    navigate(`/screens/SCR-14${productMode ? `?application=${result.application.id}` : ''}`);
   };
 
   return (

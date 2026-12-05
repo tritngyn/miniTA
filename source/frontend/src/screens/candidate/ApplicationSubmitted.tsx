@@ -1,4 +1,4 @@
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import { CandidateShell } from '../../components/AppShell';
@@ -9,7 +9,7 @@ import { tokens } from '../../theme';
 
 export function ApplicationSubmitted() {
   const { applications, jobs } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const requestedId = searchParams.get('application');
 
   const application =

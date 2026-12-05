@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { ApplicantInbox } from './screens/hr/ApplicantInbox';
 import { RubricBuilder } from './screens/hr/RubricBuilder';
 import { ApplicationForm } from './screens/candidate/ApplicationForm';
@@ -21,38 +21,16 @@ import { StatusUpdate } from './screens/hr/StatusUpdate';
 import { Dashboard } from './screens/hr/Dashboard';
 import { HomePage } from './screens/public/HomePage';
 import { aiDraftForFrontend } from './data/fixtures';
-import { ProtectedRoute } from './routing';
+import { ProtectedRoute, useScreenSearchParams } from './routing';
 import type { StaffRole } from './api/types';
 
-function ProductScreen({ screenId, parameter, scenario }: { screenId: string; parameter?: 'job' | 'application' | 'slug'; scenario?: string }) {
-  const params = useParams();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const value = parameter === 'job' ? params.jobId
-    : parameter === 'application' ? params.applicationId
-      : parameter === 'slug' ? params.slug : undefined;
-  useEffect(() => {
-    if ((!parameter || !value || searchParams.get(parameter) === value) &&
-      (!scenario || searchParams.get('state') === scenario)) return;
-    const nextParams = new URLSearchParams(searchParams);
-    if (parameter && value) nextParams.set(parameter, value);
-    if (scenario) nextParams.set('state', scenario);
-    setSearchParams(nextParams, { replace: true });
-  }, [parameter, scenario, searchParams, setSearchParams, value]);
-  return <ScreenForId screenId={screenId} />;
-}
-
-function StaffScreen({ screenId, roles, parameter, scenario }: { screenId: string; roles?: StaffRole[]; parameter?: 'job' | 'application'; scenario?: string }) {
-  return (
-    <ProtectedRoute roles={roles}>
-      <ProductScreen screenId={screenId} parameter={parameter} scenario={scenario} />
-    </ProtectedRoute>
-  );
-}
-
-function ScreenForId({ screenId }: { screenId: string }) {
+function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: string; scenario?: string }) {
+  const { screenId: routeScreenId } = useParams();
+  const [searchParams] = useScreenSearchParams(scenario);
+  const screenId = providedScreenId ?? routeScreenId;
   switch (screenId) {
     case 'SCR-01':
-      return <LoginScreen />;
+      return searchParams.get('state') === 'error' ? <LoginScreen forcedError /> : <LoginScreen />;
     case 'SCR-02':
       return <LoginScreen forcedError />;
     case 'SCR-03':
@@ -66,7 +44,7 @@ function ScreenForId({ screenId }: { screenId: string }) {
     case 'SCR-07':
       return <JobDetail />;
     case 'SCR-08':
-      return <RubricBuilder />;
+      return searchParams.get('state') === 'error' ? <RubricBuilder forceState="error" /> : <RubricBuilder />;
     case 'SCR-09':
       return <RubricBuilder forceState="error" />;
     case 'SCR-10':
@@ -74,7 +52,7 @@ function ScreenForId({ screenId }: { screenId: string }) {
     case 'SCR-11':
       return <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
     case 'SCR-12':
-      return <ApplicationForm />;
+      return searchParams.get('state') === 'error' ? <ApplicationForm forceError /> : <ApplicationForm />;
     case 'SCR-13':
       return <ApplicationForm forceError />;
     case 'SCR-14':
@@ -100,9 +78,12 @@ function ScreenForId({ screenId }: { screenId: string }) {
   }
 }
 
-function ScreenHost() {
-  const { screenId } = useParams();
-  return <ScreenForId screenId={screenId ?? ''} />;
+function StaffRoute({ screenId, roles, scenario }: { screenId: string; roles?: StaffRole[]; scenario?: string }) {
+  return (
+    <ProtectedRoute roles={roles}>
+      <ScreenHost screenId={screenId} scenario={scenario} />
+    </ProtectedRoute>
+  );
 }
 
 export default function App() {
@@ -123,20 +104,29 @@ export default function App() {
     <Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/gallery" element={<Gallery />} />
-      <Route path="/login" element={<LoginScreen />} />
-      <Route path="/access-denied" element={<ProtectedRoute><AccessDeniedScreen /></ProtectedRoute>} />
-      <Route path="/dashboard" element={<StaffScreen screenId="SCR-21" roles={['Recruiter']} />} />
-      <Route path="/jobs" element={<StaffScreen screenId="SCR-06" roles={['Recruiter']} />} />
-      <Route path="/jobs/new" element={<StaffScreen screenId="SCR-05" roles={['Recruiter']} scenario="new" />} />
-      <Route path="/jobs/:jobId/edit" element={<StaffScreen screenId="SCR-05" roles={['Recruiter']} parameter="job" />} />
-      <Route path="/jobs/:jobId" element={<StaffScreen screenId="SCR-07" roles={['Recruiter']} parameter="job" />} />
-      <Route path="/applicants" element={<StaffScreen screenId="SCR-04" />} />
-      <Route path="/applicants/:applicationId/scorecard" element={<StaffScreen screenId="SCR-19" parameter="application" />} />
-      <Route path="/applicants/:applicationId" element={<StaffScreen screenId="SCR-17" parameter="application" />} />
-      <Route path="/public/jobs/:slug/apply" element={<ProductScreen screenId="SCR-12" parameter="slug" />} />
-      <Route path="/public/jobs/:slug" element={<ProductScreen screenId="SCR-22" parameter="slug" />} />
-      <Route path="/candidate/tracking" element={<ScreenForId screenId="SCR-15" />} />
       <Route path="/screens/:screenId" element={<ScreenHost />} />
+      <Route path="/login" element={<ScreenHost screenId="SCR-01" />} />
+      <Route path="/access-denied" element={<StaffRoute screenId="SCR-03" />} />
+      <Route path="/dashboard" element={<StaffRoute screenId="SCR-21" roles={['Recruiter']} />} />
+      <Route path="/jobs" element={<StaffRoute screenId="SCR-06" roles={['Recruiter']} />} />
+      <Route path="/jobs/new" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} scenario="new" />} />
+      <Route path="/jobs/:jobId/edit" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} />} />
+      <Route path="/jobs/:jobId/rubric/ai/review" element={<StaffRoute screenId="SCR-11" roles={['Recruiter']} />} />
+      <Route path="/jobs/:jobId/rubric/ai" element={<StaffRoute screenId="SCR-10" roles={['Recruiter']} />} />
+      <Route path="/jobs/:jobId/rubric" element={<StaffRoute screenId="SCR-08" roles={['Recruiter']} />} />
+      <Route path="/jobs/:jobId" element={<StaffRoute screenId="SCR-07" roles={['Recruiter']} />} />
+      <Route path="/applicants" element={<StaffRoute screenId="SCR-04" />} />
+      <Route path="/hiring-manager/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['HiringManager']} />} />
+      <Route path="/applicants/:applicationId/notes" element={<StaffRoute screenId="SCR-18" />} />
+      <Route path="/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['Recruiter']} />} />
+      <Route path="/applicants/:applicationId/status" element={<StaffRoute screenId="SCR-20" roles={['Recruiter']} />} />
+      <Route path="/applicants/:applicationId" element={<StaffRoute screenId="SCR-17" />} />
+      <Route path="/public/jobs/:jobId/apply" element={<ScreenHost screenId="SCR-12" />} />
+      <Route path="/public/jobs/:jobId" element={<ScreenHost screenId="SCR-22" />} />
+      <Route path="/candidate/application-submitted" element={<ScreenHost screenId="SCR-14" />} />
+      <Route path="/candidate/applications/:applicationId/submitted" element={<ScreenHost screenId="SCR-14" />} />
+      <Route path="/candidate/tracking/unavailable" element={<ScreenHost screenId="SCR-16" />} />
+      <Route path="/candidate/tracking" element={<ScreenHost screenId="SCR-15" />} />
       <Route path="*" element={<Navigate to="/gallery" replace />} />
     </Routes>
   );
