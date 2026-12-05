@@ -81,6 +81,24 @@ function updatedCopy(job: JobResponse): JobResponse {
   return structuredClone({ ...job, updatedAt: new Date().toISOString() });
 }
 
+function validatedLocation(value: string | undefined) {
+  // The API defaults only an omitted field; an explicitly empty value is a validation error.
+  const location = value === undefined ? 'Ho Chi Minh City' : value.trim();
+  if (!location) {
+    throw new ApiError(422, {
+      code: 'VALIDATION_ERROR', message: 'Check the highlighted fields and try again.',
+      fieldErrors: { location: 'Enter a job location.' },
+    });
+  }
+  if (location.length > 160) {
+    throw new ApiError(422, {
+      code: 'VALIDATION_ERROR', message: 'Check the highlighted fields and try again.',
+      fieldErrors: { location: 'Location must be 160 characters or fewer.' },
+    });
+  }
+  return location;
+}
+
 export const mockJobsApi = {
   async list(): Promise<JobResponse[]> {
     return structuredClone(records);
@@ -91,6 +109,7 @@ export const mockJobsApi = {
   },
 
   async create(input: JobCreateRequest): Promise<JobResponse> {
+    const location = validatedLocation(input.location);
     const id = `mock-job-${nextId++}`;
     const slug = (input.slug ?? input.title).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const job: JobResponse = {
@@ -98,7 +117,7 @@ export const mockJobsApi = {
       slug: slug || id,
       title: input.title.trim(),
       department: input.department?.trim() || 'Engineering',
-      location: input.location?.trim() || 'Ho Chi Minh City',
+      location,
       employmentType: input.employmentType?.trim() || 'Full-time',
       description: input.description.trim(),
       status: 'Draft',
@@ -119,11 +138,12 @@ export const mockJobsApi = {
 
   async update(jobId: string, input: JobUpdateRequest): Promise<JobResponse> {
     const current = getRecord(jobId);
+    const location = input.location === undefined || input.location === null ? undefined : validatedLocation(input.location);
     const updated = updatedCopy({
       ...current,
       ...(input.title !== undefined && input.title !== null ? { title: input.title.trim() } : {}),
       ...(input.department !== undefined && input.department !== null ? { department: input.department.trim() } : {}),
-      ...(input.location !== undefined && input.location !== null ? { location: input.location.trim() } : {}),
+      ...(location !== undefined ? { location } : {}),
       ...(input.employmentType !== undefined && input.employmentType !== null ? { employmentType: input.employmentType.trim() } : {}),
       ...(input.description !== undefined && input.description !== null ? { description: input.description.trim() } : {}),
       ...(input.screeningQuestions !== undefined && input.screeningQuestions !== null
