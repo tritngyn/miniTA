@@ -11,6 +11,27 @@ import type {
   RubricResponse,
 } from './types';
 
+declare global {
+  interface Window {
+    __MINITA_MOCK_DELAY_MS__?: number;
+    __MINITA_MOCK_CALLS__?: Record<string, number>;
+    __MINITA_MOCK_FAILURES__?: Record<string, string>;
+  }
+}
+
+async function waitForMockResponse(operation: string) {
+  if (typeof window === 'undefined') return;
+  const calls = window.__MINITA_MOCK_CALLS__;
+  if (calls) calls[operation] = (calls[operation] ?? 0) + 1;
+  const delayMs = Math.max(0, window.__MINITA_MOCK_DELAY_MS__ ?? 0);
+  if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+  const failure = window.__MINITA_MOCK_FAILURES__?.[operation];
+  if (failure) {
+    delete window.__MINITA_MOCK_FAILURES__?.[operation];
+    throw new ApiError(503, { code: 'MOCK_REQUEST_FAILED', message: failure });
+  }
+}
+
 const hiringManagers: AssignedManagerResponse[] = users
   .filter((user) => user.role === 'Hiring Manager')
   .map((user, index) => ({
@@ -143,6 +164,7 @@ export const mockJobsApi = {
   },
 
   async update(jobId: string, input: JobUpdateRequest): Promise<JobResponse> {
+    await waitForMockResponse('update');
     const current = getRecord(jobId);
     const location = input.location === undefined || input.location === null ? undefined : validatedLocation(input.location);
     const updated = updatedCopy({
@@ -166,6 +188,7 @@ export const mockJobsApi = {
   },
 
   async updateRubric(jobId: string, input: RubricUpdateRequest): Promise<JobResponse> {
+    await waitForMockResponse('updateRubric');
     const current = getRecord(jobId);
     requireDraft(current);
     if (input.criteria.length === 0) {
@@ -202,6 +225,7 @@ export const mockJobsApi = {
   },
 
   async approveRubric(jobId: string): Promise<JobResponse> {
+    await waitForMockResponse('approveRubric');
     const current = getRecord(jobId);
     requireDraft(current);
     if (!current.rubric || current.rubric.criteria.length === 0 ||

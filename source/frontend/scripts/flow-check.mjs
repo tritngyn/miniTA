@@ -311,6 +311,78 @@ try {
     assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'Closed rubric must not expose save');
   });
 
+  await check('product rubric: pending saves lock editors, prevent duplicate requests, and preserve drafts on failure', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD/rubric');
+    if (await page.locator('#criterion-description-0').count() === 0) {
+      await page.getByRole('button', { name: 'Add criterion' }).click();
+      await page.locator('#criterion-description-0').fill('Pending save criterion');
+      await page.locator('#criterion-weight-0').fill('100');
+    }
+    await page.locator('#criterion-description-0').waitFor();
+    await page.evaluate(() => Object.assign(window, {
+      __MINITA_MOCK_DELAY_MS__: 3000,
+      __MINITA_MOCK_CALLS__: {},
+      __MINITA_MOCK_FAILURES__: {},
+    }));
+
+    const rubricSave = page.getByRole('button', { name: 'Save rubric draft' });
+    await page.locator('#criterion-description-0').fill('Delayed rubric save');
+    await rubricSave.click();
+    await page.waitForFunction(() => document.querySelector('#criterion-description-0')?.disabled === true);
+    assert(await page.locator('#criterion-type-0').isDisabled(), 'criterion type must be disabled while rubric saves');
+    assert(await page.locator('#criterion-weight-0').isDisabled(), 'criterion weight must be disabled while rubric saves');
+    assert(await page.getByRole('button', { name: 'Add criterion' }).isDisabled(), 'adding criteria must be disabled while rubric saves');
+    assert(await page.getByRole('button', { name: 'Remove criterion 1' }).isDisabled(), 'removing criteria must be disabled while rubric saves');
+    assert(await page.getByRole('button', { name: 'Approve rubric' }).isDisabled(), 'approval must be blocked while rubric saves');
+    await page.locator('form').first().evaluate((form) => { form.requestSubmit(); form.requestSubmit(); });
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some((element) => {
+      const text = element.textContent ?? '';
+      return text.includes('Rubric draft saved.') || text.includes('Rubric changes saved. Approval is required again');
+    }));
+    assert(await page.evaluate(() => window.__MINITA_MOCK_CALLS__?.updateRubric) === 1, 'duplicate rubric submit must not send another request');
+    assert(!(await page.locator('#criterion-description-0').isDisabled()), 'rubric controls must return after successful save');
+    assert(!(await page.getByRole('button', { name: 'Add criterion' }).isDisabled()), 'criterion actions must return after successful save');
+
+    await page.evaluate(() => { window.__MINITA_MOCK_FAILURES__ = { updateRubric: 'Mock rubric save failed.' }; });
+    await page.locator('#criterion-description-0').fill('Preserve rubric after failure');
+    await rubricSave.click();
+    await page.getByRole('alert').filter({ hasText: 'Mock rubric save failed.' }).waitFor();
+    assert(await page.locator('#criterion-description-0').inputValue() === 'Preserve rubric after failure', 'failed rubric save must preserve entered text');
+    assert(!(await page.locator('#criterion-description-0').isDisabled()), 'rubric controls must return after failed save');
+    assert(!(await page.getByRole('button', { name: 'Add criterion' }).isDisabled()), 'criterion actions must return after failed save');
+
+    if (await page.locator('#screening-question-0').count() === 0) {
+      await page.getByRole('button', { name: 'Add question' }).click();
+    }
+    const question = page.locator('#screening-question-0');
+    await question.fill('Delayed screening question');
+    await page.getByRole('button', { name: 'Save questions' }).click();
+    await page.waitForFunction(() => document.querySelector('#screening-question-0')?.disabled === true);
+    assert(await page.getByRole('checkbox', { name: 'Required' }).first().isDisabled(), 'screening required selector must be disabled while saving');
+    assert(await page.getByRole('button', { name: 'Add question' }).isDisabled(), 'adding questions must be disabled while saving');
+    assert(await page.getByRole('button', { name: 'Remove question 1' }).isDisabled(), 'removing questions must be disabled while saving');
+    assert(await page.getByRole('button', { name: /Saving/ }).last().isDisabled(), 'duplicate question save must be disabled');
+    assert(await page.getByRole('button', { name: 'Approve rubric' }).isDisabled(), 'approval must be blocked while questions save');
+    await page.getByText('Screening questions saved.').waitFor();
+    assert(await page.evaluate(() => window.__MINITA_MOCK_CALLS__?.update) === 1, 'duplicate question save must not send another request');
+    assert(!(await question.isDisabled()), 'screening controls must return after successful save');
+    assert(!(await page.getByRole('button', { name: 'Add question' }).isDisabled()), 'question actions must return after successful save');
+
+    await page.evaluate(() => { window.__MINITA_MOCK_FAILURES__ = { update: 'Mock question save failed.' }; });
+    await question.fill('Preserve question after failure');
+    await page.getByRole('button', { name: 'Save questions' }).click();
+    await page.getByRole('alert').filter({ hasText: 'Mock question save failed.' }).waitFor();
+    assert(await question.inputValue() === 'Preserve question after failure', 'failed question save must preserve entered text');
+    assert(!(await question.isDisabled()), 'screening controls must return after failed save');
+    assert(!(await page.getByRole('button', { name: 'Add question' }).isDisabled()), 'question actions must return after failed save');
+    await page.evaluate(() => {
+      delete window.__MINITA_MOCK_DELAY_MS__;
+      delete window.__MINITA_MOCK_CALLS__;
+      delete window.__MINITA_MOCK_FAILURES__;
+    });
+  });
+
   await check('product rubric: each job has an independent rubric instance', async () => {
     await productLogin();
     const createJob = async (title) => {
