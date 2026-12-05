@@ -73,9 +73,10 @@ to mock mode after an API error.
 | `/public/jobs/:slug`, `/public/jobs/:slug/apply`, `/candidate/tracking` | Public Candidate routes | SCR-22, SCR-12, SCR-15 |
 | `/access-denied` | Authenticated staff with an unsupported role | SCR-03 styling |
 
-These routes reuse prototype screen components and fixtures. The route/authentication work
-does not make the underlying jobs, applicants or candidate workflows API-integrated; those
-remain prototype behavior until their implementation milestones.
+Product `/public/jobs/:slug` uses the anonymous public jobs API and maps to SCR-22. Product
+`/public/jobs/:slug/apply` verifies that the public job is Published before rendering existing
+SCR-12. The rest of the route/authentication work does not make applicants or candidate submission
+API-integrated; those remain prototype behavior until their implementation milestones.
 
 ## Job management routes and API limits
 
@@ -113,6 +114,20 @@ The legacy gallery rubric fixture has group weights, including a “Screening re
 group that is not part of the backend criterion contract. Gallery data remains unchanged. Product
 mock jobs expose independent, contract-shaped rubric instances and do not share mutable gallery
 rubric records. Real API mode uses only the documented endpoints and never falls back to mocks.
+
+Product job publication uses `POST /api/jobs/{jobId}/publish` and requires a Draft job, nonblank
+title/description, and an Approved rubric whose positive weights total exactly 100%. A repeated
+publish follows the Draft-only backend contract and returns `409 JOB_NOT_DRAFT`; the UI disables
+the action after success and refreshes job state after a `409`. Recruiter-only route guards remain
+in place, with backend authorization authoritative. The public route `/public/jobs/:slug` reads
+only `GET /api/public/jobs/{slug}` and displays its safe public response fields. Published jobs
+link to the existing SCR-12 candidate form route; Closed and unavailable jobs cannot open that
+form. SCR-12 submission remains the existing prototype flow and is not API-integrated in this PR.
+
+The backend currently returns `publicUrl` as `/jobs/{slug}`, while this frontend's public product
+route is `/public/jobs/{slug}`. After a successful publish the frontend maps the returned slug to
+its public route for display and copy. Aligning `publicUrl` with the deployed frontend route remains
+an API/deployment contract decision; this PR does not change the backend.
 
 ## Screens and scenarios
 

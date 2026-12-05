@@ -5,8 +5,10 @@ import type {
   JobAssignmentsRequest,
   JobAssignmentHistoryEntry,
   JobCreateRequest,
+  JobPublishResponse,
   JobResponse,
   JobUpdateRequest,
+  PublicJobResponse,
   RubricUpdateRequest,
   RubricResponse,
 } from './types';
@@ -133,6 +135,45 @@ export const mockJobsApi = {
 
   async get(jobId: string): Promise<JobResponse> {
     return structuredClone(getRecord(jobId));
+  },
+
+  async publish(jobId: string): Promise<JobPublishResponse> {
+    const current = getRecord(jobId);
+    if (current.status !== 'Draft') {
+      throw new ApiError(409, { code: 'JOB_NOT_DRAFT', message: 'Only Draft jobs can be published.' });
+    }
+    const criteria = current.rubric?.criteria ?? [];
+    const weights = criteria.map((criterion) => weightCents(criterion.weight));
+    const validRubric = current.rubric?.status === 'Approved' && criteria.length > 0 &&
+      weights.every((weight) => weight !== null) && weights.reduce<number>((total, weight) => total + (weight ?? 0), 0) === 10000;
+    if (!current.title.trim() || !current.description.trim() || !validRubric) {
+      throw new ApiError(409, {
+        code: 'JOB_NOT_READY_TO_PUBLISH',
+        message: 'Job requires a title, description, and an Approved rubric with positive weights totaling exactly 100%.',
+      });
+    }
+    const publishedAt = new Date().toISOString();
+    const updated = updatedCopy({ ...current, status: 'Published', publishedAt });
+    records = records.map((job) => job.id === jobId ? updated : job);
+    return { id: updated.id, slug: updated.slug, status: 'Published', publicUrl: `/jobs/${updated.slug}`, publishedAt };
+  },
+
+  async getPublicJob(slug: string): Promise<PublicJobResponse> {
+    const job = records.find((record) => record.slug === slug);
+    if (!job || (job.status !== 'Published' && job.status !== 'Closed')) {
+      throw new ApiError(404, { code: 'JOB_NOT_FOUND', message: 'Public job was not found.' });
+    }
+    return structuredClone({
+      id: job.id,
+      slug: job.slug,
+      title: job.title,
+      department: job.department,
+      location: job.location,
+      employmentType: job.employmentType,
+      status: job.status,
+      description: job.description,
+      screeningQuestions: job.screeningQuestions,
+    });
   },
 
   async create(input: JobCreateRequest): Promise<JobResponse> {

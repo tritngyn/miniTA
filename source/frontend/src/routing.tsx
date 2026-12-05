@@ -14,6 +14,7 @@ import Button from '@mui/material/Button';
 import { Callout } from './components/Callout';
 import { useAuth } from './auth/AuthProvider';
 import type { StaffRole } from './api/types';
+import { jobs as prototypeJobs } from './data/fixtures';
 
 /** Map prototype screen URLs to product routes while keeping /screens/* available to the gallery. */
 export function productPathForScreen(to: To, productMode: boolean): To {
@@ -55,7 +56,12 @@ export function productPathForScreen(to: To, productMode: boolean): To {
       break;
     case 'SCR-20': path = `/applicants/${encodeURIComponent(applicationId)}/status`; break;
     case 'SCR-21': path = '/dashboard'; break;
-    case 'SCR-22': path = `/public/jobs/${encodeURIComponent(jobId)}`; break;
+    case 'SCR-22': {
+      const prototypeJob = prototypeJobs.find((job) => job.id === params.get('job'));
+      const pathSlug = prototypeJob?.publicPath.split('/').filter(Boolean).at(-1) ?? params.get('job') ?? 'software-engineer-frontend';
+      path = `/public/jobs/${encodeURIComponent(pathSlug)}`;
+      break;
+    }
     default: return to;
   }
 
@@ -93,7 +99,7 @@ export function useScreenSearchParams(scenario?: string): [URLSearchParams] {
   const routeParams = useParams();
   const merged = new URLSearchParams(searchParams);
   const values: [string, string | undefined][] = [
-    ['job', routeParams.jobId],
+    ['job', routeParams.jobId ?? routeParams.slug],
     ['application', routeParams.applicationId],
   ];
   values.forEach(([key, value]) => { if (value) merged.set(key, value); });
