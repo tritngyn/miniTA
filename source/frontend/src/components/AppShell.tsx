@@ -30,8 +30,10 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const productRoute = pathname !== '/' && pathname !== '/gallery' && !pathname.startsWith('/screens/');
   const recruiter = auth.user?.role === 'Recruiter';
-  const visibleNav = productRoute && !recruiter
-    ? [navItems[2]]
+  const items = productRoute
+    ? (recruiter ? navItems.map((item, index) => ({ ...item, to: ['/dashboard', '/jobs', '/applicants'][index] })) : [
+      { to: '/applicants', label: 'Applicants', icon: BadgeOutlinedIcon },
+    ])
     : navItems;
 
   const signOut = async () => {
@@ -68,7 +70,7 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
 
         {(!hiringManagerName || (productRoute && !recruiter)) && <nav aria-label="Main" style={{ padding: '0 12px', flex: 1 }}>
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 2 }}>
-            {visibleNav.map((item) => {
+            {items.map((item) => {
               const Icon = item.icon;
               return (
                 <li key={item.to}>
@@ -121,7 +123,11 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
               <span style={{ fontSize: 14, fontWeight: 500 }}>{auth.user?.name ?? hiringManagerName ?? 'Maya Chen'}</span>
               <span style={{ fontSize: 12.5, color: tokens.textMuted }}>{auth.user?.role === 'HiringManager' || hiringManagerName ? 'Hiring Manager' : 'Recruiter'}</span>
             </div>
-            {productRoute && auth.user ? <Button size="small" color="inherit" onClick={() => void signOut()} disabled={signingOut}>{signingOut ? 'Signing out…' : 'Sign out'}</Button> : null}
+            {productRoute && auth.user ? (
+              <Button size="small" color="inherit" onClick={() => void signOut()} disabled={signingOut}>
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </Button>
+            ) : null}
           </div>
         </header>
 

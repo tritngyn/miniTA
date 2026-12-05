@@ -17,7 +17,7 @@ import AddIcon from '@mui/icons-material/Add';
 import WorkOutlineIcon from '@mui/icons-material/WorkOutline';
 import { ApiError } from '../../api/client';
 import { jobsApi } from '../../api/jobs';
-import type { AssignedManagerResponse, JobResponse } from '../../api/types';
+import type { AssignedManagerResponse, JobAssignmentHistoryEntry, JobResponse } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
 import { EmptyState } from '../../components/EmptyState';
@@ -283,9 +283,11 @@ export function ProductJobDetail() {
   const { csrfToken } = useAuth();
   const [job, setJob] = useState<JobResponse | null>(null);
   const [managerOptions, setManagerOptions] = useState<AssignedManagerResponse[]>([]);
+  const [assignmentHistory, setAssignmentHistory] = useState<JobAssignmentHistoryEntry[]>([]);
   const [selectedManagers, setSelectedManagers] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [managerOptionsError, setManagerOptionsError] = useState<string | null>(null);
+  const [assignmentHistoryError, setAssignmentHistoryError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savingAssignments, setSavingAssignments] = useState(false);
   const [assignmentFieldError, setAssignmentFieldError] = useState<string | null>(null);
@@ -298,7 +300,11 @@ export function ProductJobDetail() {
       setLoading(false);
       return;
     }
-    Promise.allSettled([jobsApi.get(jobId), jobsApi.listHiringManagers()]).then(([jobResult, managerResult]) => {
+    Promise.allSettled([
+      jobsApi.get(jobId),
+      jobsApi.listHiringManagers(),
+      jobsApi.listAssignmentHistory(jobId),
+    ]).then(([jobResult, managerResult, historyResult]) => {
       if (!active) return;
       if (jobResult.status === 'fulfilled') {
         setJob(jobResult.value);
@@ -308,6 +314,8 @@ export function ProductJobDetail() {
       }
       if (managerResult.status === 'fulfilled') setManagerOptions(managerResult.value);
       else setManagerOptionsError(errorMessage(managerResult.reason));
+      if (historyResult.status === 'fulfilled') setAssignmentHistory(historyResult.value);
+      else setAssignmentHistoryError(errorMessage(historyResult.reason));
     }).finally(() => {
       if (active) setLoading(false);
     });
@@ -330,6 +338,12 @@ export function ProductJobDetail() {
       setJob(updated);
       setSelectedManagers(updated.assignedManagers.map((manager) => manager.id));
       setNotice('Hiring Manager assignment saved. Job status and rubric remain unchanged.');
+      try {
+        setAssignmentHistory(await jobsApi.listAssignmentHistory(job.id));
+        setAssignmentHistoryError(null);
+      } catch (historyCause) {
+        setAssignmentHistoryError(errorMessage(historyCause));
+      }
     } catch (cause) {
       setError(errorMessage(cause));
       if (cause instanceof ApiError) setAssignmentFieldError(cause.fieldErrors.hiringManagerIds ?? null);
@@ -394,7 +408,26 @@ export function ProductJobDetail() {
               {assignmentFieldError ? <p role="alert" style={{ margin: '8px 0 0', color: tokens.danger }}>{assignmentFieldError}</p> : null}
               {managerOptions.length > 0 ? <Button sx={{ mt: 1 }} variant="contained" onClick={() => void saveAssignments()} disabled={savingAssignments || selectedIds === assignedIds}>{savingAssignments ? 'Saving…' : 'Save assignments'}</Button> : null}
               <div style={{ marginTop: 16 }}>
-                <Callout variant="info" role="status" title="Assignment history unavailable">The current jobs API returns current assignments only and does not provide assignment history.</Callout>
+                {assignmentHistoryError ? (
+                  <Callout variant="info" role="status" title="Assignment history unavailable">{assignmentHistoryError}</Callout>
+                ) : assignmentHistory.length === 0 ? (
+                  <p role="status" style={{ margin: 0, color: tokens.textSecondary, fontSize: 13 }}>No assignment changes recorded in this mock session.</p>
+                ) : (
+                  <div aria-label="Assignment history">
+                    <h3 style={{ margin: '0 0 8px', fontSize: 14, fontWeight: 600 }}>Assignment history</h3>
+                    <ol style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 8 }}>
+                      {[...assignmentHistory].reverse().map((entry, index) => (
+                        <li key={`${entry.changedAt}-${index}`} style={{ color: tokens.textSecondary, fontSize: 13 }}>
+                          <time dateTime={entry.changedAt}>{formatDate(entry.changedAt)}</time>{' '}
+                          <span>
+                            {entry.previousManagers.map((manager) => manager.name).join(', ') || 'Unassigned'}{' → '}
+                            {entry.assignedManagers.map((manager) => manager.name).join(', ') || 'Unassigned'}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
               </div>
             </Surface>
           </Section>

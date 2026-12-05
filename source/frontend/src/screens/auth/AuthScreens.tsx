@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
-import { ScreenLink as RouterLink, useProductMode, useScreenNavigate, useScreenSearchParams, defaultStaffPath } from '../../routing';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { ScreenLink as RouterLink, useProductMode, useScreenNavigate, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
@@ -10,7 +10,6 @@ import { Callout } from '../../components/Callout';
 import { users } from '../../data/fixtures';
 import { tokens } from '../../theme';
 import { useAuth } from '../../auth/AuthProvider';
-import { ApiError } from '../../api/client';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -54,8 +53,7 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
   const [attempted, setAttempted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
-  const busy = forceLoading || searchParams.get('state') === 'loading' ||
-    (productMode ? auth.status === 'loading' || submitting : false);
+  const busy = forceLoading || searchParams.get('state') === 'loading' || submitting || auth.status === 'loading';
 
   const emailError = !email.trim()
     ? 'Enter your work email address.'
@@ -64,13 +62,13 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
       : undefined;
   const passwordError = password ? undefined : 'Enter your password.';
   const invalid = Boolean(emailError || passwordError);
-  const loginError = productMode
-    ? forcedError && !attempted
-      ? 'Check your details and try again.'
-      : (auth.error?.status === 401 ? 'Email or password is incorrect. Check your details and try again.' : auth.error?.message)
-    : forcedError ? 'Check your details and try again.' : undefined;
+  const loginError = forcedError
+    ? 'Check your details and try again.'
+    : auth.error?.status === 401
+      ? 'Email or password is incorrect. Check your details and try again.'
+      : auth.error?.message;
 
-  if (productMode && location.pathname === '/login' && auth.status === 'authenticated' && auth.user && !forceLoading && searchParams.get('state') !== 'loading') {
+  if (location.pathname === '/login' && auth.status === 'authenticated' && auth.user && !forcedError && !forceLoading && searchParams.get('state') !== 'loading') {
     const from = (location.state as { from?: { pathname?: unknown; search?: unknown; hash?: unknown } } | null)?.from;
     const path = typeof from?.pathname === 'string' ? from.pathname : '';
     const applicantRoute = path === '/applicants' || path.startsWith('/applicants/');
@@ -85,26 +83,24 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
         (managerScorecard && auth.user.role === 'HiringManager'));
     const target = canReturn
       ? `${path}${typeof from?.search === 'string' ? from.search : ''}${typeof from?.hash === 'string' ? from.hash : ''}`
-      : deniedByRole ? '/access-denied' : defaultStaffPath(auth.user.role);
+      : deniedByRole ? '/access-denied' : auth.user.role === 'Recruiter' ? '/dashboard' : '/applicants';
     return <Navigate to={target} replace />;
   }
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submittingRef.current || busy) return;
     setAttempted(true);
     if (invalid) return;
-    if (!productMode) {
-      const known = users.some((user) => user.email.toLowerCase() === email.trim().toLowerCase());
-      navigate(known ? '/screens/SCR-06' : '/screens/SCR-02');
-      return;
-    }
-    if (submittingRef.current || submitting) return;
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      await auth.login({ email: email.trim(), password });
+      const session = await auth.login({ email: email.trim(), password });
+      if (!productMode) {
+        navigate(session.user.role === 'Recruiter' ? '/screens/SCR-06' : '/screens/SCR-04');
+      }
     } catch {
-      // AuthProvider retains the typed API error for this form.
+      // AuthProvider stores the API error for the form to render.
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -119,10 +115,10 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
           Use your work account to manage job postings and applicant reviews.
         </p>
 
-        {loginError || (forcedError && !productMode) ? (
+        {loginError ? (
           <div style={{ marginBottom: 18 }}>
-            <Callout variant="error" role="alert" title={auth.error?.status === 401 || (forcedError && !productMode) ? 'Email or password is incorrect' : 'Sign in could not be completed'}>
-              {loginError ?? 'Check your details and try again.'}
+            <Callout variant="error" role="alert" title={auth.error?.status === 401 || forcedError ? 'Email or password is incorrect' : 'Sign in could not be completed'}>
+              {loginError}
             </Callout>
           </div>
         ) : null}
@@ -174,7 +170,7 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
             {busy ? 'Signing in…' : 'Sign in'}
           </Button>
           <p style={{ margin: '12px 0 0', fontSize: 12.5, color: tokens.textMuted }}>
-            {productMode ? 'Your session is managed securely by the miniTA workspace.' : 'Sessions last 30 minutes of inactivity. This prototype has no real authentication.'}
+            Your session is managed securely by the miniTA workspace.
           </p>
         </Box>
 
@@ -185,15 +181,14 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
     </AuthLayout>
   );
 }
-
 export function AccessDeniedScreen() {
   const user = users[1];
   const auth = useAuth();
   const location = useLocation();
-  const navigate = useScreenNavigate();
-  const productRoute = location.pathname === '/access-denied';
+  const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const productRoute = location.pathname === '/access-denied';
 
   const signOut = async () => {
     if (!productRoute) {
@@ -257,7 +252,9 @@ export function AccessDeniedScreen() {
           {signOutError ? <Callout variant="error" role="alert" title="Sign out failed">{signOutError}</Callout> : null}
           <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
             {productRoute ? (
-              <Button variant="contained" onClick={() => void signOut()} disabled={signingOut}>{signingOut ? 'Signing out…' : 'Sign out'}</Button>
+              <Button variant="contained" onClick={() => void signOut()} disabled={signingOut}>
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </Button>
             ) : (
               <Button variant="contained" component={RouterLink} to="/screens/SCR-01">Sign out</Button>
             )}

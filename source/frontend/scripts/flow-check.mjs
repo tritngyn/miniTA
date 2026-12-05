@@ -126,6 +126,19 @@ try {
     await page.getByText('Your account does not have access').waitFor();
   });
 
+  await check('product jobs: direct /jobs/new opens an empty creation form after authentication', async () => {
+    await open('/jobs/new');
+    await page.waitForURL('**/login');
+    await fillByLabel('Work email', 'maya.chen@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/jobs/new');
+    await page.getByRole('heading', { name: 'Create job posting', exact: true }).waitFor();
+    assert(await page.getByRole('button', { name: 'Save as draft' }).count() === 1, 'expected creation mode');
+    assert(await page.locator('#job-title').inputValue() === '', 'job title should be empty for a new job');
+    assert(await page.locator('#job-description-input').inputValue() === '', 'job description should be empty for a new job');
+  });
+
   await check('product jobs: list loads API-backed jobs and opens create form', async () => {
     await productLogin();
     await spaGo('/jobs');
@@ -174,7 +187,14 @@ try {
     await page.getByText('Hiring Manager assignment saved. Job status and rubric remain unchanged.').waitFor();
     await page.getByText('Published', { exact: true }).first().waitFor();
     await page.getByText('Approved', { exact: true }).waitFor();
-    await page.getByText('Assignment history unavailable').waitFor();
+    await page.getByText('Lena Fischer → Marco Silva', { exact: true }).waitFor();
+
+    await page.getByLabel('Marco Silva (marco.silva@example.com)').uncheck();
+    await page.getByLabel('Lena Fischer (lena.fischer@example.com)').check();
+    await page.getByRole('button', { name: 'Save assignments' }).click();
+    await page.getByText('Hiring Manager assignment saved. Job status and rubric remain unchanged.').waitFor();
+    await page.getByText('Marco Silva → Lena Fischer', { exact: true }).waitFor();
+    await page.getByText('Lena Fischer → Marco Silva', { exact: true }).waitFor();
 
     await spaGo('/jobs/JOB-PMM');
     await page.getByRole('heading', { name: 'Product Marketing Manager' }).waitFor();
@@ -192,27 +212,109 @@ try {
   });
 
   await check('login: empty submit shows field errors', async () => {
-    await open('/screens/SCR-01');
+    await open('/login');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByText('Enter your work email address.').waitFor();
     await page.getByText('Enter your password.').waitFor();
   });
 
-  await check('login: unknown account reaches the error screen', async () => {
-    await open('/screens/SCR-01');
+  await check('login: unknown account and incorrect password are rejected', async () => {
+    await open('/login');
     await fillByLabel('Work email', 'nobody@example.com');
     await fillByLabel('Password', 'secret-demo');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForURL('**/screens/SCR-02');
     await page.getByText('Email or password is incorrect').waitFor();
+    assert(new URL(page.url()).pathname === '/login', 'expected invalid credentials to remain on login');
+    await fillByLabel('Work email', 'maya.chen@example.com');
+    await fillByLabel('Password', 'wrong-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByText('Email or password is incorrect').waitFor();
+    assert(new URL(page.url()).pathname === '/login', 'expected a wrong password to remain on login');
   });
 
-  await check('login: known account reaches the job list', async () => {
-    await open('/screens/SCR-02');
+  await check('gallery login: rejects wrong password and navigates to the gallery after valid authentication', async () => {
+    await open('/screens/SCR-01');
     await fillByLabel('Work email', 'maya.chen@example.com');
+    await fillByLabel('Password', 'wrong-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByText('Email or password is incorrect').waitFor();
+    assert(new URL(page.url()).pathname === '/screens/SCR-01', 'invalid gallery credentials must not navigate');
     await fillByLabel('Password', 'secret-demo');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL('**/screens/SCR-06');
+    await page.getByRole('heading', { name: 'Job postings', exact: true }).waitFor();
+  });
+
+  await check('login: recruiter demo account opens dashboard', async () => {
+    await open('/login');
+    await fillByLabel('Work email', 'maya.chen@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/dashboard');
+    await page.getByText('Maya Chen', { exact: true }).waitFor();
+  });
+
+  await check('login: first Hiring Manager demo account opens applicants', async () => {
+    await open('/login');
+    await fillByLabel('Work email', 'lena.fischer@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/applicants');
+    await page.getByText('Lena Fischer', { exact: true }).waitFor();
+  });
+
+  await check('login: second Hiring Manager demo account opens applicants', async () => {
+    await open('/login');
+    await fillByLabel('Work email', 'marco.silva@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/applicants');
+    await page.getByText('Marco Silva', { exact: true }).waitFor();
+  });
+
+  await check('Hiring Manager inbox: Review then ApplicantDetail scorecard buttons open the protected Hiring Manager route', async () => {
+    await open('/login');
+    await fillByLabel('Work email', 'marco.silva@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/applicants');
+    await page.getByRole('link', { name: "Review Daniel Okafor's application" }).click();
+    await page.waitForURL('**/applicants/APP-1046');
+    await page.getByRole('link', { name: 'Scorecard', exact: true }).click();
+    await page.waitForURL((url) => url.pathname === '/hiring-manager/applicants/APP-1046/scorecard');
+    await page.getByRole('heading', { name: 'Daniel Okafor' }).waitFor();
+    await spaGo('/applicants/APP-1046');
+    await page.getByRole('link', { name: 'Add a scorecard' }).click();
+    await page.waitForURL((url) => url.pathname === '/hiring-manager/applicants/APP-1046/scorecard');
+    await page.getByRole('heading', { name: 'Daniel Okafor' }).waitFor();
+  });
+
+  await check('auth: protected jobs redirect to login and reject Hiring Manager access', async () => {
+    await open('/jobs/JOB-FE');
+    await page.waitForURL('**/login');
+    await fillByLabel('Work email', 'lena.fischer@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/access-denied');
+    await page.getByText('Your account does not have access').waitFor();
+  });
+
+  await check('auth: logout clears the session and returns to login', async () => {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/login');
+    await open('/dashboard');
+    await page.waitForURL('**/login');
+  });
+
+  await check('candidate product routes open directly without staff authentication', async () => {
+    await open('/public/jobs/frontend-engineer');
+    await page.getByText('Job description', { exact: true }).waitFor();
+    assert(new URL(page.url()).pathname === '/public/jobs/frontend-engineer', 'public job route should remain open');
+    await open('/public/jobs/frontend-engineer/apply');
+    assert(new URL(page.url()).pathname === '/public/jobs/frontend-engineer/apply', 'application route should remain open');
+    await open('/candidate/tracking');
+    await page.getByText('Application status', { exact: true }).first().waitFor();
+    assert(new URL(page.url()).pathname === '/candidate/tracking', 'candidate tracking route should remain open');
   });
 
   await check('login: loading state disables the submit button', async () => {

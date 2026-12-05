@@ -3,6 +3,7 @@ import { jobs as fixtureJobs, rubrics as fixtureRubrics, users } from '../data/f
 import type {
   AssignedManagerResponse,
   JobAssignmentsRequest,
+  JobAssignmentHistoryEntry,
   JobCreateRequest,
   JobResponse,
   JobUpdateRequest,
@@ -67,6 +68,7 @@ function fixtureJob(jobId: string): JobResponse {
 }
 
 let records = fixtureJobs.map((job) => fixtureJob(job.id));
+let assignmentHistory = new Map<string, JobAssignmentHistoryEntry[]>();
 let nextId = 1;
 
 function getRecord(jobId: string) {
@@ -148,9 +150,26 @@ export const mockJobsApi = {
         fieldErrors: { hiringManagerIds: 'Choose active Hiring Manager accounts.' },
       });
     }
-    const updated = updatedCopy({ ...current, assignedManagers: assignedManagers as AssignedManagerResponse[] });
+    const nextManagers = assignedManagers as AssignedManagerResponse[];
+    const currentIds = current.assignedManagers.map((manager) => manager.id).sort().join('|');
+    const nextIds = nextManagers.map((manager) => manager.id).sort().join('|');
+    if (currentIds !== nextIds) {
+      const historyEntry: JobAssignmentHistoryEntry = {
+        changedAt: new Date().toISOString(),
+        previousManagers: structuredClone(current.assignedManagers),
+        assignedManagers: structuredClone(nextManagers),
+      };
+      assignmentHistory = new Map(assignmentHistory);
+      assignmentHistory.set(jobId, [...(assignmentHistory.get(jobId) ?? []), historyEntry]);
+    }
+    const updated = updatedCopy({ ...current, assignedManagers: nextManagers });
     records = records.map((job) => job.id === jobId ? updated : job);
     return structuredClone(updated);
+  },
+
+  async listAssignmentHistory(jobId: string): Promise<JobAssignmentHistoryEntry[]> {
+    getRecord(jobId);
+    return structuredClone(assignmentHistory.get(jobId) ?? []);
   },
 
   async listHiringManagers(): Promise<AssignedManagerResponse[]> {
@@ -159,6 +178,7 @@ export const mockJobsApi = {
 
   reset(): void {
     records = fixtureJobs.map((job) => fixtureJob(job.id));
+    assignmentHistory = new Map();
     nextId = 1;
   },
 };

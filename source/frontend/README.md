@@ -29,7 +29,7 @@ npm run dev          # http://localhost:5173  (redirects to /gallery)
 | `npm run shoot:home` | Capture the homepage at 1280×800 and 390×844 into `redesigned/evidence` |
 | `npm run check:manifest` | Verify 22 Screen IDs, 28 image paths and the frozen basenames |
 | `npm run a11y` | axe (WCAG 2.0/2.1/2.2 A/AA), contrast pairs, keyboard trace, hover/selected/error states |
-| `npm run test:flows` | 44 functional checks: authentication, job management and reassignment, rubric validity, application errors, tracking and status flows |
+| `npm run test:flows` | Browser checks for authentication, job management and reassignment, rubric validity, applications, tracking and status flows |
 
 `shoot`, `a11y` and `test:flows` start `vite preview` themselves and stop it afterwards. If
 bundled Chromium is missing, the scripts fall back to the installed Chrome channel
@@ -47,9 +47,35 @@ $env:VITE_API_MODE = 'mock'
 npm run dev
 ```
 
-Mock authentication uses the existing demo users and the password `secret-demo`. Mock sessions
-and CSRF values exist only in memory and reset on reload. Clear `VITE_API_MODE` or set it to
-`real` to use the backend.
+Mock authentication uses the existing demo users and the password `secret-demo`:
+
+| Email | Role |
+| --- | --- |
+| `maya.chen@example.com` | Recruiter |
+| `lena.fischer@example.com` | Hiring Manager |
+| `marco.silva@example.com` | Hiring Manager |
+
+Mock sessions and CSRF values exist only in memory and reset on reload. Clear `VITE_API_MODE`
+or set it to `real` to use the backend. Real authentication uses the agreed
+`/api/auth/session`, `/api/auth/login` and `/api/auth/logout` contract; it does not fall back
+to mock mode after an API error.
+
+## Application routes and authentication
+
+| Route | Access | Reused screen |
+| --- | --- | --- |
+| `/login` | Public staff sign-in | SCR-01 |
+| `/dashboard` | Recruiter | SCR-21 |
+| `/jobs`, `/jobs/new`, `/jobs/:jobId`, `/jobs/:jobId/edit` | Recruiter | SCR-06, SCR-05, SCR-07 |
+| `/applicants`, `/applicants/:applicationId` | Authenticated staff; backend remains authoritative for assignment access | SCR-04, SCR-17 |
+| `/applicants/:applicationId/scorecard` | Recruiter | SCR-19 |
+| `/hiring-manager/applicants/:applicationId/scorecard` | Hiring Manager | SCR-19 |
+| `/public/jobs/:slug`, `/public/jobs/:slug/apply`, `/candidate/tracking` | Public Candidate routes | SCR-22, SCR-12, SCR-15 |
+| `/access-denied` | Authenticated staff with an unsupported role | SCR-03 styling |
+
+These routes reuse prototype screen components and fixtures. The route/authentication work
+does not make the underlying jobs, applicants or candidate workflows API-integrated; those
+remain prototype behavior until their implementation milestones.
 
 ## Job management routes and API limits
 
@@ -62,11 +88,12 @@ changes use `PUT /api/jobs/{jobId}/assignments`. Mutations send the current CSRF
 The backend currently conflicts with confirmed reassignment behavior: its assignment endpoint
 rejects non-Draft jobs, while the confirmed rule permits changes in Draft, Published, and Closed.
 The frontend sends the documented request and displays the server response; mock mode supports the
-confirmed status behavior. Current `JobDetailOut` also has no `updatedAt` or assignment history,
-and the backend model stores only current assignment rows. There is no endpoint to list available
-Hiring Managers. In real mode the UI reports these missing contract fields and does not fabricate
-dates, choices, or history. These require backend/API contract updates before production can fully
-support reassignment, history, and last-updated display.
+confirmed status behavior and records assignment changes in an in-memory history for the current
+mock session. Current `JobDetailOut` has no `updatedAt` or assignment history, and the backend
+model stores only current assignment rows. There is no endpoint to list available Hiring Managers.
+Real mode reports these missing contract fields and does not fabricate dates, choices, or history.
+Backend/API contract updates are needed before production can fully support reassignment, history,
+and last-updated display.
 
 The frontend does not block Job Details/JD edits based on lifecycle state because that restriction
 is still a proposal. The current backend `PATCH` endpoint returns `409` for non-Draft jobs; this

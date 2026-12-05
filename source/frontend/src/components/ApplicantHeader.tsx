@@ -1,6 +1,7 @@
-import { ScreenLink as RouterLink } from '../routing';
+import { ScreenLink as RouterLink, scorecardScreenPath } from '../routing';
 import Button from '@mui/material/Button';
 import { HrShell } from './AppShell';
+import { useAuth } from '../auth/AuthProvider';
 import { PageHeader } from './PageHeader';
 import { StatusBadge } from './StatusBadge';
 import { formatDate } from '../data/store';
@@ -22,7 +23,9 @@ export function ApplicantHeader({
   hiringManagerName?: string;
   children: React.ReactNode;
 }) {
+  const { user } = useAuth();
   const base = `/screens/SCR-17?application=${application.id}`;
+  const scorecardPath = scorecardScreenPath(application.id, user?.role);
   return (
     <HrShell breadcrumb={<span>{hiringManagerName ? 'Scorecard' : 'Applicants'} / {application.candidateName}</span>} hiringManagerName={hiringManagerName}>
       <PageHeader
@@ -54,7 +57,7 @@ export function ApplicantHeader({
               <Button
                 variant="outlined"
                 component={RouterLink}
-                to={`/screens/SCR-19?application=${application.id}`}
+                to={scorecardPath}
               >
                 Scorecard
               </Button>

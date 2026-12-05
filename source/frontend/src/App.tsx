@@ -25,9 +25,9 @@ import { ProtectedRoute, useProductMode, useScreenSearchParams } from './routing
 import type { StaffRole } from './api/types';
 import { ProductJobDetail, ProductJobForm, ProductJobList } from './screens/hr/JobManagementScreens';
 
-function ScreenHost({ screenId: providedScreenId }: { screenId?: string }) {
+function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: string; scenario?: string }) {
   const { screenId: routeScreenId } = useParams();
-  const [searchParams] = useScreenSearchParams();
+  const [searchParams] = useScreenSearchParams(scenario);
   const productMode = useProductMode();
   const screenId = providedScreenId ?? routeScreenId;
   switch (screenId) {
@@ -80,8 +80,12 @@ function ScreenHost({ screenId: providedScreenId }: { screenId?: string }) {
   }
 }
 
-function StaffRoute({ screenId, roles }: { screenId: string; roles?: StaffRole[] }) {
-  return <ProtectedRoute roles={roles}><ScreenHost screenId={screenId} /></ProtectedRoute>;
+function StaffRoute({ screenId, roles, scenario }: { screenId: string; roles?: StaffRole[]; scenario?: string }) {
+  return (
+    <ProtectedRoute roles={roles}>
+      <ScreenHost screenId={screenId} scenario={scenario} />
+    </ProtectedRoute>
+  );
 }
 
 export default function App() {
@@ -107,7 +111,7 @@ export default function App() {
       <Route path="/access-denied" element={<StaffRoute screenId="SCR-03" />} />
       <Route path="/dashboard" element={<StaffRoute screenId="SCR-21" roles={['Recruiter']} />} />
       <Route path="/jobs" element={<StaffRoute screenId="SCR-06" roles={['Recruiter']} />} />
-      <Route path="/jobs/new" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} />} />
+      <Route path="/jobs/new" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} scenario="new" />} />
       <Route path="/jobs/:jobId/edit" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} />} />
       <Route path="/jobs/:jobId/rubric/ai/review" element={<StaffRoute screenId="SCR-11" roles={['Recruiter']} />} />
       <Route path="/jobs/:jobId/rubric/ai" element={<StaffRoute screenId="SCR-10" roles={['Recruiter']} />} />

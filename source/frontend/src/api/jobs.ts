@@ -3,6 +3,7 @@ import { ApiError, apiRequest } from './client';
 import type {
   AssignedManagerResponse,
   JobAssignmentsRequest,
+  JobAssignmentHistoryEntry,
   JobCreateRequest,
   JobResponse,
   JobUpdateRequest,
@@ -43,6 +44,14 @@ export const jobsApi = {
     throw new ApiError(501, {
       code: 'API_CONTRACT_UNAVAILABLE',
       message: 'The backend does not currently provide a Hiring Manager directory endpoint.',
+    });
+  },
+
+  async listAssignmentHistory(jobId: string): Promise<JobAssignmentHistoryEntry[]> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).listAssignmentHistory(jobId);
+    throw new ApiError(501, {
+      code: 'API_CONTRACT_UNAVAILABLE',
+      message: 'The backend does not currently provide assignment history.',
     });
   },
 };

@@ -2,8 +2,8 @@ import { forwardRef, type ReactNode } from 'react';
 import {
   Link as RouterLink,
   Navigate,
-  useNavigate,
   useLocation,
+  useNavigate,
   useParams,
   useSearchParams,
   type LinkProps,
@@ -88,7 +88,7 @@ export function useProductMode() {
 }
 
 /** Product path parameters are exposed under the query keys already used by the prototype screens. */
-export function useScreenSearchParams(): [URLSearchParams] {
+export function useScreenSearchParams(scenario?: string): [URLSearchParams] {
   const [searchParams] = useSearchParams();
   const routeParams = useParams();
   const merged = new URLSearchParams(searchParams);
@@ -97,11 +97,22 @@ export function useScreenSearchParams(): [URLSearchParams] {
     ['application', routeParams.applicationId],
   ];
   values.forEach(([key, value]) => { if (value) merged.set(key, value); });
+  if (scenario && !merged.has('state')) merged.set('state', scenario);
   return [merged];
 }
 
-export function defaultStaffPath(role: StaffRole) {
+function defaultPathForRole(role: StaffRole) {
   return role === 'Recruiter' ? '/dashboard' : '/applicants';
+}
+
+export function defaultStaffPath(role: StaffRole) {
+  return defaultPathForRole(role);
+}
+
+export function scorecardScreenPath(applicationId: string, role?: StaffRole) {
+  const params = new URLSearchParams({ application: applicationId });
+  if (role === 'HiringManager') params.set('state', 'hiring-manager');
+  return `/screens/SCR-19?${params.toString()}`;
 }
 
 export function ProtectedRoute({ children, roles }: { children: ReactNode; roles?: StaffRole[] }) {
@@ -114,12 +125,19 @@ export function ProtectedRoute({ children, roles }: { children: ReactNode; roles
   if (status === 'error') {
     return (
       <main style={{ maxWidth: 620, margin: '64px auto', padding: '0 24px' }}>
-        <Callout variant="error" role="alert" title="Could not verify your session">{error?.message ?? 'Try again to continue.'}</Callout>
+        <Callout variant="error" role="alert" title="Could not verify your session">
+          {error?.message ?? 'Try again to continue.'}
+        </Callout>
         <Button sx={{ mt: 2 }} variant="contained" onClick={() => void refreshSession()}>Try again</Button>
       </main>
     );
   }
-  if (status !== 'authenticated' || !user) return <Navigate to="/login" replace state={{ from: location }} />;
-  if (roles && !roles.includes(user.role)) return <Navigate to="/access-denied" replace state={{ from: location }} />;
+  if (status !== 'authenticated' || !user) {
+    return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+
+  if (roles && !roles.includes(user.role)) {
+    return <Navigate to="/access-denied" replace state={{ from: location }} />;
+  }
   return <>{children}</>;
 }

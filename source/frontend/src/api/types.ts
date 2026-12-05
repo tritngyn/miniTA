@@ -103,6 +103,13 @@ export interface AssignedManagerResponse {
   email: string;
 }
 
+/** In-memory history entry exposed only by the explicit job mock. */
+export interface JobAssignmentHistoryEntry {
+  changedAt: string;
+  previousManagers: AssignedManagerResponse[];
+  assignedManagers: AssignedManagerResponse[];
+}
+
 export interface JobResponse {
   id: string;
   slug: string;
