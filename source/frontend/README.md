@@ -29,7 +29,7 @@ npm run dev          # http://localhost:5173  (redirects to /gallery)
 | `npm run shoot:home` | Capture the homepage at 1280×800 and 390×844 into `redesigned/evidence` |
 | `npm run check:manifest` | Verify 22 Screen IDs, 28 image paths and the frozen basenames |
 | `npm run a11y` | axe (WCAG 2.0/2.1/2.2 A/AA), contrast pairs, keyboard trace, hover/selected/error states |
-| `npm run test:flows` | 34 functional checks: auth, job publish prerequisites, rubric validity, application errors, magic link, notes/scorecard/status independence |
+| `npm run test:flows` | 43 functional checks: authentication, protected and public routes, job publish prerequisites, rubric validity, application errors, magic link, notes/scorecard/status independence |
 
 `shoot`, `a11y` and `test:flows` start `vite preview` themselves and stop it afterwards. If
 bundled Chromium is missing, the scripts fall back to the installed Chrome channel
@@ -47,9 +47,33 @@ $env:VITE_API_MODE = 'mock'
 npm run dev
 ```
 
-Mock authentication uses the existing demo users and the password `secret-demo`. Mock sessions
-and CSRF values exist only in memory and reset on reload. Clear `VITE_API_MODE` or set it to
-`real` to use the backend.
+Mock authentication uses the existing demo users and the password `secret-demo`:
+
+| Email | Role |
+| --- | --- |
+| `maya.chen@example.com` | Recruiter |
+| `lena.fischer@example.com` | Hiring Manager |
+| `marco.silva@example.com` | Hiring Manager |
+
+Mock sessions and CSRF values exist only in memory and reset on reload. Clear `VITE_API_MODE`
+or set it to `real` to use the backend. Real authentication uses the agreed
+`/api/auth/session`, `/api/auth/login` and `/api/auth/logout` contract; it does not fall back
+to mock mode after an API error.
+
+## Application routes and authentication
+
+| Route | Access | Reused screen |
+| --- | --- | --- |
+| `/login` | Public staff sign-in | SCR-01 |
+| `/dashboard` | Recruiter | SCR-21 |
+| `/jobs`, `/jobs/new`, `/jobs/:jobId`, `/jobs/:jobId/edit` | Recruiter | SCR-06, SCR-05, SCR-07 |
+| `/applicants`, `/applicants/:applicationId`, `/applicants/:applicationId/scorecard` | Authenticated staff; backend remains authoritative for assignment access | SCR-04, SCR-17, SCR-19 |
+| `/public/jobs/:slug`, `/public/jobs/:slug/apply`, `/candidate/tracking` | Public Candidate routes | SCR-22, SCR-12, SCR-15 |
+| `/access-denied` | Authenticated staff with an unsupported role | SCR-03 styling |
+
+These routes reuse prototype screen components and fixtures. The route/authentication work
+does not make the underlying jobs, applicants or candidate workflows API-integrated; those
+remain prototype behavior until their implementation milestones.
 
 ## Screens and scenarios
 
