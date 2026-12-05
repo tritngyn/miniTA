@@ -112,7 +112,7 @@ export function HomePage() {
                   Candidates apply through a shared job link and check their application status through a
                   time-limited email link.
                 </p>
-                <RouterLink className="home-inline-link" to="/screens/SCR-22">
+                <RouterLink className="home-inline-link" to="/screens/SCR-22?job=software-engineer-frontend">
                   View sample job
                 </RouterLink>
               </div>
