@@ -14,6 +14,11 @@ import { chromium } from 'playwright';
 import { magicLinkState } from '../src/data/fixtures.ts';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const viteBin = [
+  path.join(appRoot, 'node_modules', 'vite', 'bin', 'vite.js'),
+  path.resolve(appRoot, '..', 'node_modules', 'vite', 'bin', 'vite.js'),
+].find(existsSync);
+if (!viteBin) throw new Error('Could not locate the installed Vite executable.');
 const manifest = JSON.parse(await fs.readFile(path.join(appRoot, 'screen-manifest.json'), 'utf8'));
 const imagesRoot = path.resolve(appRoot, manifest.imagesRoot);
 const baseUrl = 'http://localhost:4173';
@@ -47,7 +52,7 @@ await check('magic link: valid 1ms before 72h, expired exactly at 72h', async ()
 
 const server = spawn(
   process.execPath,
-  [path.join(appRoot, 'node_modules', 'vite', 'bin', 'vite.js'), 'preview', '--port', '4173', '--strictPort'],
+  [viteBin, 'preview', '--port', '4173', '--strictPort'],
   { cwd: appRoot, stdio: 'ignore' },
 );
 const startedAt = Date.now();
@@ -91,27 +96,79 @@ async function spaGo(route) {
 
 try {
   await check('login: empty submit shows field errors', async () => {
-    await open('/screens/SCR-01');
+    await open('/login');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByText('Enter your work email address.').waitFor();
     await page.getByText('Enter your password.').waitFor();
   });
 
-  await check('login: unknown account reaches the error screen', async () => {
-    await open('/screens/SCR-01');
+  await check('login: unknown account and incorrect password are rejected', async () => {
+    await open('/login');
     await fillByLabel('Work email', 'nobody@example.com');
     await fillByLabel('Password', 'secret-demo');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForURL('**/screens/SCR-02');
     await page.getByText('Email or password is incorrect').waitFor();
+    assert(new URL(page.url()).pathname === '/login', 'expected invalid credentials to remain on login');
+    await fillByLabel('Work email', 'maya.chen@example.com');
+    await fillByLabel('Password', 'wrong-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByText('Email or password is incorrect').waitFor();
+    assert(new URL(page.url()).pathname === '/login', 'expected a wrong password to remain on login');
   });
 
-  await check('login: known account reaches the job list', async () => {
-    await open('/screens/SCR-02');
+  await check('login: recruiter demo account opens dashboard', async () => {
+    await open('/login');
     await fillByLabel('Work email', 'maya.chen@example.com');
     await fillByLabel('Password', 'secret-demo');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForURL('**/screens/SCR-06');
+    await page.waitForURL('**/dashboard');
+    await page.getByText('Maya Chen', { exact: true }).waitFor();
+  });
+
+  await check('login: first Hiring Manager demo account opens applicants', async () => {
+    await open('/login');
+    await fillByLabel('Work email', 'lena.fischer@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/applicants');
+    await page.getByText('Lena Fischer', { exact: true }).waitFor();
+  });
+
+  await check('login: second Hiring Manager demo account opens applicants', async () => {
+    await open('/login');
+    await fillByLabel('Work email', 'marco.silva@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/applicants');
+    await page.getByText('Marco Silva', { exact: true }).waitFor();
+  });
+
+  await check('auth: protected jobs redirect to login and reject Hiring Manager access', async () => {
+    await open('/jobs/JOB-FE');
+    await page.waitForURL('**/login');
+    await fillByLabel('Work email', 'lena.fischer@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/access-denied');
+    await page.getByText('Your account does not have access').waitFor();
+  });
+
+  await check('auth: logout clears the session and returns to login', async () => {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/login');
+    await open('/dashboard');
+    await page.waitForURL('**/login');
+  });
+
+  await check('candidate product routes open directly without staff authentication', async () => {
+    await open('/public/jobs/frontend-engineer');
+    await page.getByText('Job description', { exact: true }).waitFor();
+    assert(new URL(page.url()).pathname === '/public/jobs/frontend-engineer', 'public job route should remain open');
+    await open('/public/jobs/frontend-engineer/apply');
+    assert(new URL(page.url()).pathname === '/public/jobs/frontend-engineer/apply', 'application route should remain open');
+    await open('/candidate/tracking');
+    await page.getByText('Application status', { exact: true }).first().waitFor();
+    assert(new URL(page.url()).pathname === '/candidate/tracking', 'candidate tracking route should remain open');
   });
 
   await check('login: loading state disables the submit button', async () => {
@@ -522,9 +579,12 @@ try {
 
 const failed = results.filter((result) => !result.ok);
 const logDir = path.join(imagesRoot, 'redesigned', 'docs');
-await fs.mkdir(logDir, { recursive: true });
+const outputPath = process.env.FLOW_RUN_OUTPUT
+  ? path.resolve(process.env.FLOW_RUN_OUTPUT)
+  : path.join(logDir, 'flow-run.json');
+await fs.mkdir(path.dirname(outputPath), { recursive: true });
 await fs.writeFile(
-  path.join(logDir, 'flow-run.json'),
+  outputPath,
   `${JSON.stringify(
     {
       generatedAt: new Date().toISOString(),

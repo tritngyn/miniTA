@@ -1,9 +1,13 @@
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import Button from '@mui/material/Button';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import BadgeOutlinedIcon from '@mui/icons-material/BadgeOutlined';
 import WorkOutlineIcon from '@mui/icons-material/WorkOutline';
 import type { ReactNode } from 'react';
 import { tokens } from '../theme';
+import { useAuth } from '../auth/AuthProvider';
+import { Callout } from './Callout';
 
 const navItems = [
   { to: '/dashboard', label: 'Dashboard', icon: AssessmentOutlinedIcon },
@@ -19,6 +23,32 @@ interface HrShellProps {
 }
 
 export function HrShell({ children, breadcrumb, headerActions, hiringManagerName }: HrShellProps) {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const auth = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const productRoute = pathname !== '/' && pathname !== '/gallery' && !pathname.startsWith('/screens/');
+  const recruiter = auth.user?.role === 'Recruiter';
+  const items = productRoute
+    ? (recruiter ? navItems.map((item, index) => ({ ...item, to: ['/dashboard', '/jobs', '/applicants'][index] })) : [
+      { to: '/applicants', label: 'Applicants', icon: BadgeOutlinedIcon },
+    ])
+    : navItems;
+
+  const signOut = async () => {
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await auth.logout();
+      navigate('/login', { replace: true });
+    } catch (error) {
+      setSignOutError(error instanceof Error ? error.message : 'Could not sign out. Try again.');
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: tokens.canvas }}>
       <aside
@@ -38,9 +68,9 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
           <div style={{ fontSize: 12.5, color: tokens.onNavyMuted, marginTop: 2 }}>Hiring workspace</div>
         </div>
 
-        {!hiringManagerName && <nav aria-label="Main" style={{ padding: '0 12px', flex: 1 }}>
+        {(!hiringManagerName || (productRoute && !recruiter)) && <nav aria-label="Main" style={{ padding: '0 12px', flex: 1 }}>
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 2 }}>
-            {navItems.map((item) => {
+            {items.map((item) => {
               const Icon = item.icon;
               return (
                 <li key={item.to}>
@@ -90,13 +120,19 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             {headerActions}
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-              <span style={{ fontSize: 14, fontWeight: 500 }}>{hiringManagerName ?? 'Maya Chen'}</span>
-              <span style={{ fontSize: 12.5, color: tokens.textMuted }}>{hiringManagerName ? 'Hiring Manager' : 'Recruiter'}</span>
+              <span style={{ fontSize: 14, fontWeight: 500 }}>{auth.user?.name ?? hiringManagerName ?? 'Maya Chen'}</span>
+              <span style={{ fontSize: 12.5, color: tokens.textMuted }}>{auth.user?.role === 'HiringManager' || hiringManagerName ? 'Hiring Manager' : 'Recruiter'}</span>
             </div>
+            {productRoute && auth.user ? (
+              <Button size="small" color="inherit" onClick={() => void signOut()} disabled={signingOut}>
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </Button>
+            ) : null}
           </div>
         </header>
 
         <main style={{ flex: 1, padding: '32px 40px 48px' }}>
+          {signOutError ? <div style={{ marginBottom: 20 }}><Callout variant="error" role="alert" title="Sign out failed">{signOutError}</Callout></div> : null}
           <div style={{ maxWidth: 1160 }}>{children}</div>
         </main>
       </div>

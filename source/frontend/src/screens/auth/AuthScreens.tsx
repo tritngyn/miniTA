@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { ScreenLink as RouterLink, useScreenNavigate, useScreenSearchParams } from '../../routing';
+import { useRef, useState } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams, defaultStaffPath } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
@@ -8,6 +9,7 @@ import { Field } from '../../components/FormField';
 import { Callout } from '../../components/Callout';
 import { users } from '../../data/fixtures';
 import { tokens } from '../../theme';
+import { useAuth } from '../../auth/AuthProvider';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -41,12 +43,15 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
 }
 
 export function LoginScreen({ forcedError = false, forceLoading = false }: { forcedError?: boolean; forceLoading?: boolean }) {
-  const navigate = useScreenNavigate();
+  const location = useLocation();
+  const auth = useAuth();
   const [searchParams] = useScreenSearchParams();
-  const [email, setEmail] = useState(forcedError ? users[0].email : '');
-  const [password, setPassword] = useState(forcedError ? 'demo-password' : '');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [attempted, setAttempted] = useState(false);
-  const [busy, setBusy] = useState(forceLoading || searchParams.get('state') === 'loading');
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const busy = forceLoading || searchParams.get('state') === 'loading' || submitting || auth.status === 'loading';
 
   const emailError = !email.trim()
     ? 'Enter your work email address.'
@@ -54,19 +59,47 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
       ? 'Enter a complete email address, for example name@company.com.'
       : undefined;
   const passwordError = password ? undefined : 'Enter your password.';
-  const showBanner = forcedError;
   const invalid = Boolean(emailError || passwordError);
+  const loginError = forcedError
+    ? 'Check your details and try again.'
+    : auth.error?.status === 401
+      ? 'Email or password is incorrect. Check your details and try again.'
+      : auth.error?.message;
 
-  const submit = (event: React.FormEvent) => {
+  if (location.pathname === '/login' && auth.status === 'authenticated' && auth.user && !forcedError && !forceLoading && searchParams.get('state') !== 'loading') {
+    const from = (location.state as { from?: { pathname?: unknown; search?: unknown; hash?: unknown } } | null)?.from;
+    const path = typeof from?.pathname === 'string' ? from.pathname : '';
+    const applicantRoute = path === '/applicants' || path.startsWith('/applicants/');
+    const managerScorecard = path.startsWith('/hiring-manager/applicants/') && path.endsWith('/scorecard');
+    const recruiterOnly = path === '/dashboard' || path === '/jobs' || path.startsWith('/jobs/') ||
+      (applicantRoute && (path.endsWith('/scorecard') || path.endsWith('/status')));
+    const managerOnly = path.startsWith('/hiring-manager/');
+    const deniedByRole = (recruiterOnly && auth.user.role !== 'Recruiter') || (managerOnly && auth.user.role !== 'HiringManager');
+    const canReturn = path.startsWith('/') && !path.startsWith('//') &&
+      ((applicantRoute && !path.endsWith('/scorecard') && !path.endsWith('/status')) ||
+        (recruiterOnly && auth.user.role === 'Recruiter') ||
+        (managerScorecard && auth.user.role === 'HiringManager'));
+    const target = canReturn
+      ? `${path}${typeof from?.search === 'string' ? from.search : ''}${typeof from?.hash === 'string' ? from.hash : ''}`
+      : deniedByRole ? '/access-denied' : auth.user.role === 'Recruiter' ? '/dashboard' : '/applicants';
+    return <Navigate to={target} replace />;
+  }
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submittingRef.current || busy) return;
     setAttempted(true);
     if (invalid) return;
-    const known = users.some((user) => user.email.toLowerCase() === email.trim().toLowerCase());
-    if (!known) {
-      navigate('/screens/SCR-02');
-      return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      await auth.login({ email: email.trim(), password });
+    } catch {
+      // AuthProvider stores the API error for the form to render.
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-    navigate('/screens/SCR-06');
   };
 
   return (
@@ -77,10 +110,10 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
           Use your work account to manage job postings and applicant reviews.
         </p>
 
-        {showBanner ? (
+        {loginError ? (
           <div style={{ marginBottom: 18 }}>
-            <Callout variant="error" role="alert" title="Email or password is incorrect">
-              Check your details and try again. Your account is not locked by this demo.
+            <Callout variant="error" role="alert" title={auth.error?.status === 401 || forcedError ? 'Email or password is incorrect' : 'Sign in could not be completed'}>
+              {loginError}
             </Callout>
           </div>
         ) : null}
@@ -106,8 +139,8 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
               autoComplete="username"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              error={attempted && Boolean(emailError)}
-              helperText={attempted ? emailError : undefined}
+              error={attempted && Boolean(emailError || auth.error?.fieldErrors.email)}
+              helperText={attempted ? emailError ?? auth.error?.fieldErrors.email : undefined}
             />
             <Field
               id="login-password"
@@ -117,8 +150,8 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
               autoComplete="current-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              error={attempted && Boolean(passwordError)}
-              helperText={attempted ? passwordError : undefined}
+              error={attempted && Boolean(passwordError || auth.error?.fieldErrors.password)}
+              helperText={attempted ? passwordError ?? auth.error?.fieldErrors.password : undefined}
             />
           </div>
 
@@ -132,7 +165,7 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
             {busy ? 'Signing in…' : 'Sign in'}
           </Button>
           <p style={{ margin: '12px 0 0', fontSize: 12.5, color: tokens.textMuted }}>
-            Sessions last 30 minutes of inactivity. This prototype has no real authentication.
+            Your session is managed securely by the miniTA workspace.
           </p>
         </Box>
 
@@ -143,9 +176,32 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
     </AuthLayout>
   );
 }
-
 export function AccessDeniedScreen() {
   const user = users[1];
+  const auth = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const productRoute = location.pathname === '/access-denied';
+
+  const signOut = async () => {
+    if (!productRoute) {
+      navigate('/screens/SCR-01');
+      return;
+    }
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await auth.logout();
+      navigate('/login', { replace: true });
+    } catch (error) {
+      setSignOutError(error instanceof Error ? error.message : 'Could not sign out. Try again.');
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   return (
     <AuthLayout>
       <div style={{ width: '100%', maxWidth: 520 }}>
@@ -162,9 +218,9 @@ export function AccessDeniedScreen() {
               <LockOutlinedIcon sx={{ fontSize: 19 }} />
             </Avatar>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 600 }}>{user.name}</div>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>{auth.user?.name ?? user.name}</div>
               <div style={{ fontSize: 12.5, color: tokens.textMuted }}>
-                {user.email} · {user.role}
+                {auth.user?.email ?? user.email} · {auth.user?.role ?? user.role}
               </div>
             </div>
           </div>
@@ -188,10 +244,15 @@ export function AccessDeniedScreen() {
             Requested page: Job postings (internal). Access attempts are logged in production.
           </div>
 
+          {signOutError ? <Callout variant="error" role="alert" title="Sign out failed">{signOutError}</Callout> : null}
           <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
-            <Button variant="contained" component={RouterLink} to="/screens/SCR-01">
-              Sign out
-            </Button>
+            {productRoute ? (
+              <Button variant="contained" onClick={() => void signOut()} disabled={signingOut}>
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </Button>
+            ) : (
+              <Button variant="contained" component={RouterLink} to="/screens/SCR-01">Sign out</Button>
+            )}
           </div>
         </div>
       </div>

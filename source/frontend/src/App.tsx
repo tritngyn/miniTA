@@ -21,11 +21,12 @@ import { StatusUpdate } from './screens/hr/StatusUpdate';
 import { Dashboard } from './screens/hr/Dashboard';
 import { HomePage } from './screens/public/HomePage';
 import { aiDraftForFrontend } from './data/fixtures';
-import { useScreenSearchParams } from './routing';
+import { ProtectedRoute, useScreenSearchParams } from './routing';
+import type { StaffRole } from './api/types';
 
-function ScreenHost({ screenId: providedScreenId }: { screenId?: string }) {
+function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: string; scenario?: string }) {
   const { screenId: routeScreenId } = useParams();
-  const [searchParams] = useScreenSearchParams();
+  const [searchParams] = useScreenSearchParams(scenario);
   const screenId = providedScreenId ?? routeScreenId;
   switch (screenId) {
     case 'SCR-01':
@@ -77,6 +78,14 @@ function ScreenHost({ screenId: providedScreenId }: { screenId?: string }) {
   }
 }
 
+function StaffRoute({ screenId, roles, scenario }: { screenId: string; roles?: StaffRole[]; scenario?: string }) {
+  return (
+    <ProtectedRoute roles={roles}>
+      <ScreenHost screenId={screenId} scenario={scenario} />
+    </ProtectedRoute>
+  );
+}
+
 export default function App() {
   const location = useLocation();
 
@@ -97,21 +106,21 @@ export default function App() {
       <Route path="/gallery" element={<Gallery />} />
       <Route path="/screens/:screenId" element={<ScreenHost />} />
       <Route path="/login" element={<ScreenHost screenId="SCR-01" />} />
-      <Route path="/access-denied" element={<ScreenHost screenId="SCR-03" />} />
-      <Route path="/dashboard" element={<ScreenHost screenId="SCR-21" />} />
-      <Route path="/jobs" element={<ScreenHost screenId="SCR-06" />} />
-      <Route path="/jobs/new" element={<ScreenHost screenId="SCR-05" />} />
-      <Route path="/jobs/:jobId/edit" element={<ScreenHost screenId="SCR-05" />} />
-      <Route path="/jobs/:jobId/rubric/ai/review" element={<ScreenHost screenId="SCR-11" />} />
-      <Route path="/jobs/:jobId/rubric/ai" element={<ScreenHost screenId="SCR-10" />} />
-      <Route path="/jobs/:jobId/rubric" element={<ScreenHost screenId="SCR-08" />} />
-      <Route path="/jobs/:jobId" element={<ScreenHost screenId="SCR-07" />} />
-      <Route path="/applicants" element={<ScreenHost screenId="SCR-04" />} />
-      <Route path="/hiring-manager/applicants/:applicationId/scorecard" element={<ScreenHost screenId="SCR-19" />} />
-      <Route path="/applicants/:applicationId/notes" element={<ScreenHost screenId="SCR-18" />} />
-      <Route path="/applicants/:applicationId/scorecard" element={<ScreenHost screenId="SCR-19" />} />
-      <Route path="/applicants/:applicationId/status" element={<ScreenHost screenId="SCR-20" />} />
-      <Route path="/applicants/:applicationId" element={<ScreenHost screenId="SCR-17" />} />
+      <Route path="/access-denied" element={<StaffRoute screenId="SCR-03" />} />
+      <Route path="/dashboard" element={<StaffRoute screenId="SCR-21" roles={['Recruiter']} />} />
+      <Route path="/jobs" element={<StaffRoute screenId="SCR-06" roles={['Recruiter']} />} />
+      <Route path="/jobs/new" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} scenario="new" />} />
+      <Route path="/jobs/:jobId/edit" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} />} />
+      <Route path="/jobs/:jobId/rubric/ai/review" element={<StaffRoute screenId="SCR-11" roles={['Recruiter']} />} />
+      <Route path="/jobs/:jobId/rubric/ai" element={<StaffRoute screenId="SCR-10" roles={['Recruiter']} />} />
+      <Route path="/jobs/:jobId/rubric" element={<StaffRoute screenId="SCR-08" roles={['Recruiter']} />} />
+      <Route path="/jobs/:jobId" element={<StaffRoute screenId="SCR-07" roles={['Recruiter']} />} />
+      <Route path="/applicants" element={<StaffRoute screenId="SCR-04" />} />
+      <Route path="/hiring-manager/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['HiringManager']} />} />
+      <Route path="/applicants/:applicationId/notes" element={<StaffRoute screenId="SCR-18" />} />
+      <Route path="/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['Recruiter']} />} />
+      <Route path="/applicants/:applicationId/status" element={<StaffRoute screenId="SCR-20" roles={['Recruiter']} />} />
+      <Route path="/applicants/:applicationId" element={<StaffRoute screenId="SCR-17" />} />
       <Route path="/public/jobs/:jobId/apply" element={<ScreenHost screenId="SCR-12" />} />
       <Route path="/public/jobs/:jobId" element={<ScreenHost screenId="SCR-22" />} />
       <Route path="/candidate/application-submitted" element={<ScreenHost screenId="SCR-14" />} />
