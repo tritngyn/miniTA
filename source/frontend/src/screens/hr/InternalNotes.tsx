@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import { ApplicantHeader } from '../../components/ApplicantHeader';
 import { Section } from '../../components/PageHeader';
@@ -11,7 +11,7 @@ import { tokens } from '../../theme';
 
 export function InternalNotes() {
   const { applications, jobs, addNote } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const application =
     applications.find((item) => item.id === searchParams.get('application')) ?? applications[0];
   const job = jobs.find((item) => item.id === application.jobId);

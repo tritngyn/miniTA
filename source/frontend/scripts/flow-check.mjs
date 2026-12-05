@@ -488,10 +488,10 @@ try {
     await page.waitForURL('**/gallery');
     await open('/');
     await page.getByRole('link', { name: 'Sign in', exact: true }).first().click();
-    await page.waitForURL('**/screens/SCR-01');
+    await page.waitForURL('**/login');
     await open('/');
     await page.getByRole('link', { name: 'View sample job' }).click();
-    await page.waitForURL('**/screens/SCR-22');
+    await page.waitForURL('**/public/jobs/JOB-FE');
     await open('/');
     await page.getByRole('link', { name: 'See how it works' }).click();
     assert(await page.evaluate(() => location.hash === '#how-it-works'), 'anchor did not update the hash');

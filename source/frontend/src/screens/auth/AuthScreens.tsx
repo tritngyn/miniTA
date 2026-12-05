@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenNavigate, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
@@ -41,8 +41,8 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
 }
 
 export function LoginScreen({ forcedError = false, forceLoading = false }: { forcedError?: boolean; forceLoading?: boolean }) {
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const navigate = useScreenNavigate();
+  const [searchParams] = useScreenSearchParams();
   const [email, setEmail] = useState(forcedError ? users[0].email : '');
   const [password, setPassword] = useState(forcedError ? 'demo-password' : '');
   const [attempted, setAttempted] = useState(false);

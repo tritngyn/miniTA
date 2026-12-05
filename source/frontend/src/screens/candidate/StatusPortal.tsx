@@ -1,4 +1,4 @@
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import { CandidateShell } from '../../components/AppShell';
 import { Callout } from '../../components/Callout';
@@ -24,7 +24,7 @@ function formatTimestamp(iso: string): string {
 
 export function StatusPortal() {
   const { applications, jobs, magicLinks } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const scenario = searchParams.get('state');
   const requestedId = searchParams.get('application');
 

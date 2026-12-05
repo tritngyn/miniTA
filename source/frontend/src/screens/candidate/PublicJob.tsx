@@ -1,4 +1,4 @@
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import { CandidateShell } from '../../components/AppShell';
 import { Callout } from '../../components/Callout';
@@ -8,10 +8,12 @@ import { tokens } from '../../theme';
 
 export function PublicJob() {
   const { jobs } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const scenario = searchParams.get('state');
+  const requestedJobId = searchParams.get('job');
 
   const job =
+    jobs.find((item) => item.id === requestedJobId) ??
     jobs.find((item) => item.id === (scenario === 'closed' ? 'JOB-PMM' : 'JOB-FE')) ??
     jobs.find((item) => item.status === 'Published') ??
     jobs[0];
@@ -83,7 +85,7 @@ export function PublicJob() {
               Apply
             </Button>
           ) : (
-            <Button variant="contained" component={RouterLink} to="/screens/SCR-12">
+            <Button variant="contained" component={RouterLink} to={`/screens/SCR-12?job=${job.id}`}>
               Apply for this job
             </Button>
           )}

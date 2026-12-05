@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenNavigate, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -19,8 +19,8 @@ const EMPLOYMENT_TYPES = ['Full-time', 'Part-time', 'Contract', 'Internship'];
 
 export function JobForm() {
   const { jobs, getRubric, createJob, updateJob } = useDemo();
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
+  const [searchParams] = useScreenSearchParams();
+  const navigate = useScreenNavigate();
   const mode = searchParams.get('state') === 'new' ? 'new' : 'edit';
   const emptyValidation = searchParams.get('state') === 'validation';
 

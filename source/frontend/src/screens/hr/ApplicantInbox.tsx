@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import MenuItem from '@mui/material/MenuItem';
 import Table from '@mui/material/Table';
@@ -24,7 +24,7 @@ const STATUS_OPTIONS: ApplicationStatus[] = ['Applied', 'Under Review', 'Shortli
 
 export function ApplicantInbox() {
   const { applications, jobs } = useDemo();
-  const [searchParams] = useSearchParams();
+  const [searchParams] = useScreenSearchParams();
   const emptyScenario = searchParams.get('state') === 'empty';
 
   const [jobFilter, setJobFilter] = useState<string>(
