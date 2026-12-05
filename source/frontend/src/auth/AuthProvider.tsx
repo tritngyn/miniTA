@@ -51,10 +51,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const prototypeRoute = location.pathname === '/' || location.pathname === '/gallery' || location.pathname.startsWith('/screens/');
-    if (prototypeRoute) {
+    const publicRoute = location.pathname === '/' || location.pathname === '/gallery' ||
+      location.pathname.startsWith('/screens/') || location.pathname.startsWith('/public/') ||
+      location.pathname.startsWith('/candidate/');
+    if (publicRoute) {
       if (!sessionCheckStarted.current) {
-        setState({ status: 'unauthenticated', user: null, csrfToken: null, error: null });
+        setState((current) => current.status === 'loading'
+          ? { status: 'unauthenticated', user: null, csrfToken: null, error: null }
+          : current);
       }
       return;
     }

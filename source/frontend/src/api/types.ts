@@ -116,6 +116,8 @@ export interface JobResponse {
   assignedManagers: AssignedManagerResponse[];
   screeningQuestions: ScreeningQuestionResponse[];
   rubric: RubricResponse | null;
+  /** Available in explicit development mocks; the current backend response omits it. */
+  updatedAt?: string;
 }
 
 export interface JobPublishResponse {

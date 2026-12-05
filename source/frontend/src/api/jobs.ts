@@ -1,0 +1,48 @@
+import { API_MODE } from './config';
+import { ApiError, apiRequest } from './client';
+import type {
+  AssignedManagerResponse,
+  JobAssignmentsRequest,
+  JobCreateRequest,
+  JobResponse,
+  JobUpdateRequest,
+} from './types';
+
+async function getMockJobsApi() {
+  return (await import('./mockJobs')).mockJobsApi;
+}
+
+export const jobsApi = {
+  async list(): Promise<JobResponse[]> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).list();
+    return apiRequest<JobResponse[]>('/jobs');
+  },
+
+  async get(jobId: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).get(jobId);
+    return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}`);
+  },
+
+  async create(input: JobCreateRequest, csrfToken: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).create(input);
+    return apiRequest<JobResponse>('/jobs', { method: 'POST', body: input, csrfToken });
+  },
+
+  async update(jobId: string, input: JobUpdateRequest, csrfToken: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).update(jobId, input);
+    return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}`, { method: 'PATCH', body: input, csrfToken });
+  },
+
+  async setAssignments(jobId: string, input: JobAssignmentsRequest, csrfToken: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).setAssignments(jobId, input);
+    return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}/assignments`, { method: 'PUT', body: input, csrfToken });
+  },
+
+  async listHiringManagers(): Promise<AssignedManagerResponse[]> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).listHiringManagers();
+    throw new ApiError(501, {
+      code: 'API_CONTRACT_UNAVAILABLE',
+      message: 'The backend does not currently provide a Hiring Manager directory endpoint.',
+    });
+  },
+};

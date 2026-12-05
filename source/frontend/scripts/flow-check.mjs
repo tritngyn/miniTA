@@ -14,6 +14,11 @@ import { chromium } from 'playwright';
 import { magicLinkState } from '../src/data/fixtures.ts';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const viteBin = [
+  path.join(appRoot, 'node_modules', 'vite', 'bin', 'vite.js'),
+  path.resolve(appRoot, '..', 'node_modules', 'vite', 'bin', 'vite.js'),
+].find(existsSync);
+if (!viteBin) throw new Error('Could not locate the installed Vite executable.');
 const manifest = JSON.parse(await fs.readFile(path.join(appRoot, 'screen-manifest.json'), 'utf8'));
 const imagesRoot = path.resolve(appRoot, manifest.imagesRoot);
 const baseUrl = 'http://localhost:4173';
@@ -47,7 +52,7 @@ await check('magic link: valid 1ms before 72h, expired exactly at 72h', async ()
 
 const server = spawn(
   process.execPath,
-  [path.join(appRoot, 'node_modules', 'vite', 'bin', 'vite.js'), 'preview', '--port', '4173', '--strictPort'],
+  [viteBin, 'preview', '--port', '4173', '--strictPort'],
   { cwd: appRoot, stdio: 'ignore' },
 );
 const startedAt = Date.now();
@@ -80,6 +85,14 @@ async function fillByLabel(label, value) {
   await page.getByLabel(label, { exact: false }).first().fill(value);
 }
 
+async function productLogin(email = 'maya.chen@example.com', password = 'secret-demo') {
+  await open('/login');
+  await fillByLabel('Work email', email);
+  await fillByLabel('Password', password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.waitForURL('**/dashboard');
+}
+
 /** Client-side navigation that keeps the in-memory demo store. */
 async function spaGo(route) {
   await page.evaluate((target) => {
@@ -90,6 +103,94 @@ async function spaGo(route) {
 }
 
 try {
+  await check('product auth: valid recruiter login opens protected dashboard; invalid password is rejected', async () => {
+    await open('/login');
+    await fillByLabel('Work email', 'maya.chen@example.com');
+    await fillByLabel('Password', 'incorrect-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByText('Email or password is incorrect').waitFor();
+    assert(new URL(page.url()).pathname === '/login', 'expected invalid credentials to remain on product login');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/dashboard');
+    await page.getByText('Maya Chen', { exact: true }).waitFor();
+  });
+
+  await check('product auth: unauthenticated job route redirects; Hiring Manager role is denied', async () => {
+    await open('/jobs');
+    await page.waitForURL('**/login');
+    await fillByLabel('Work email', 'lena.fischer@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/access-denied');
+    await page.getByText('Your account does not have access').waitFor();
+  });
+
+  await check('product jobs: list loads API-backed jobs and opens create form', async () => {
+    await productLogin();
+    await spaGo('/jobs');
+    await page.getByRole('heading', { name: 'Job postings', exact: true }).waitFor();
+    assert((await page.locator('tbody tr').count()) > 0, 'expected mocked job rows');
+    await page.getByRole('link', { name: 'Create job posting' }).click();
+    await page.waitForURL('**/jobs/new');
+  });
+
+  await check('product jobs: empty and whitespace-only title/description are rejected; new job is Draft', async () => {
+    await productLogin();
+    await spaGo('/jobs/new');
+    await page.getByRole('button', { name: 'Save as draft' }).click();
+    await page.getByText('Enter a job title.').waitFor();
+    await page.getByText('Enter a job description.').waitFor();
+    await page.locator('#job-title').fill('   ');
+    await page.locator('#job-description-input').fill('   ');
+    await page.getByRole('button', { name: 'Save as draft' }).click();
+    await page.getByText('Enter a job title.').waitFor();
+    await page.locator('#job-title').fill('Data Platform Engineer');
+    await page.locator('#job-description-input').fill('Build reliable services for the hiring platform.');
+    await page.getByRole('button', { name: 'Save as draft' }).click();
+    await page.waitForURL(/\/jobs\/mock-job-/);
+    await page.getByText('Draft', { exact: true }).first().waitFor();
+  });
+
+  await check('product jobs: edit saves trimmed details without changing Draft status', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD/edit');
+    await page.locator('#job-title').fill('  Product Designer II  ');
+    await page.locator('#job-description-input').fill('  Design tools for hiring teams.  ');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await page.getByText('Job details saved. The job status and rubric were not changed.').waitFor();
+    await spaGo('/jobs/JOB-PD');
+    await page.getByRole('heading', { name: 'Product Designer II' }).waitFor();
+    await page.getByText('Draft', { exact: true }).waitFor();
+  });
+
+  await check('product jobs: reassignment on Published, Closed and Draft preserves status and rubric', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-UIX');
+    await page.getByRole('heading', { name: 'UI/UX Designer' }).waitFor();
+    await page.getByLabel('Lena Fischer (lena.fischer@example.com)').uncheck();
+    await page.getByLabel('Marco Silva (marco.silva@example.com)').check();
+    await page.getByRole('button', { name: 'Save assignments' }).click();
+    await page.getByText('Hiring Manager assignment saved. Job status and rubric remain unchanged.').waitFor();
+    await page.getByText('Published', { exact: true }).first().waitFor();
+    await page.getByText('Approved', { exact: true }).waitFor();
+    await page.getByText('Assignment history unavailable').waitFor();
+
+    await spaGo('/jobs/JOB-PMM');
+    await page.getByRole('heading', { name: 'Product Marketing Manager' }).waitFor();
+    await page.getByLabel('Lena Fischer (lena.fischer@example.com)').check();
+    await page.getByRole('button', { name: 'Save assignments' }).click();
+    await page.getByText('Hiring Manager assignment saved. Job status and rubric remain unchanged.').waitFor();
+    await page.getByText('Closed', { exact: true }).first().waitFor();
+
+    await spaGo('/jobs/JOB-PD');
+    await page.getByRole('heading', { name: 'Product Designer' }).waitFor();
+    await page.getByLabel('Lena Fischer (lena.fischer@example.com)').check();
+    await page.getByRole('button', { name: 'Save assignments' }).click();
+    await page.getByText('Hiring Manager assignment saved. Job status and rubric remain unchanged.').waitFor();
+    await page.getByText('Draft', { exact: true }).first().waitFor();
+  });
+
   await check('login: empty submit shows field errors', async () => {
     await open('/screens/SCR-01');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -522,9 +623,12 @@ try {
 
 const failed = results.filter((result) => !result.ok);
 const logDir = path.join(imagesRoot, 'redesigned', 'docs');
-await fs.mkdir(logDir, { recursive: true });
+const outputPath = process.env.FLOW_RUN_OUTPUT
+  ? path.resolve(process.env.FLOW_RUN_OUTPUT)
+  : path.join(logDir, 'flow-run.json');
+await fs.mkdir(path.dirname(outputPath), { recursive: true });
 await fs.writeFile(
-  path.join(logDir, 'flow-run.json'),
+  outputPath,
   `${JSON.stringify(
     {
       generatedAt: new Date().toISOString(),

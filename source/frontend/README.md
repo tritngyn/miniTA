@@ -29,7 +29,7 @@ npm run dev          # http://localhost:5173  (redirects to /gallery)
 | `npm run shoot:home` | Capture the homepage at 1280×800 and 390×844 into `redesigned/evidence` |
 | `npm run check:manifest` | Verify 22 Screen IDs, 28 image paths and the frozen basenames |
 | `npm run a11y` | axe (WCAG 2.0/2.1/2.2 A/AA), contrast pairs, keyboard trace, hover/selected/error states |
-| `npm run test:flows` | 34 functional checks: auth, job publish prerequisites, rubric validity, application errors, magic link, notes/scorecard/status independence |
+| `npm run test:flows` | 44 functional checks: authentication, job management and reassignment, rubric validity, application errors, tracking and status flows |
 
 `shoot`, `a11y` and `test:flows` start `vite preview` themselves and stop it afterwards. If
 bundled Chromium is missing, the scripts fall back to the installed Chrome channel
@@ -50,6 +50,27 @@ npm run dev
 Mock authentication uses the existing demo users and the password `secret-demo`. Mock sessions
 and CSRF values exist only in memory and reset on reload. Clear `VITE_API_MODE` or set it to
 `real` to use the backend.
+
+## Job management routes and API limits
+
+Product routes `/jobs`, `/jobs/new`, `/jobs/:jobId`, and `/jobs/:jobId/edit` use the centralized
+jobs API client. `/screens/SCR-05`, `/screens/SCR-06`, and `/screens/SCR-07` remain the original
+prototype screens backed by the local demo store. Job creation uses `POST /api/jobs`, list/detail
+use `GET /api/jobs` and `GET /api/jobs/{jobId}`, edits use `PATCH /api/jobs/{jobId}`, and assignment
+changes use `PUT /api/jobs/{jobId}/assignments`. Mutations send the current CSRF token.
+
+The backend currently conflicts with confirmed reassignment behavior: its assignment endpoint
+rejects non-Draft jobs, while the confirmed rule permits changes in Draft, Published, and Closed.
+The frontend sends the documented request and displays the server response; mock mode supports the
+confirmed status behavior. Current `JobDetailOut` also has no `updatedAt` or assignment history,
+and the backend model stores only current assignment rows. There is no endpoint to list available
+Hiring Managers. In real mode the UI reports these missing contract fields and does not fabricate
+dates, choices, or history. These require backend/API contract updates before production can fully
+support reassignment, history, and last-updated display.
+
+The frontend does not block Job Details/JD edits based on lifecycle state because that restriction
+is still a proposal. The current backend `PATCH` endpoint returns `409` for non-Draft jobs; this
+response is shown as an API error. Job management does not implement rubric editing or publishing.
 
 ## Screens and scenarios
 
