@@ -24,6 +24,7 @@ import { aiDraftForFrontend } from './data/fixtures';
 import { ProtectedRoute, useProductMode, useScreenSearchParams } from './routing';
 import type { StaffRole } from './api/types';
 import { ProductJobDetail, ProductJobForm, ProductJobList } from './screens/hr/JobManagementScreens';
+import { ProductRubricBuilder } from './screens/hr/ProductRubricBuilder';
 
 function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: string; scenario?: string }) {
   const { screenId: routeScreenId } = useParams();
@@ -46,9 +47,11 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-07':
       return productMode ? <ProductJobDetail /> : <JobDetail />;
     case 'SCR-08':
-      return searchParams.get('state') === 'error' ? <RubricBuilder forceState="error" /> : <RubricBuilder />;
+      return productMode
+        ? <ProductRubricBuilder />
+        : searchParams.get('state') === 'error' ? <RubricBuilder forceState="error" /> : <RubricBuilder />;
     case 'SCR-09':
-      return <RubricBuilder forceState="error" />;
+      return productMode ? <ProductRubricBuilder /> : <RubricBuilder forceState="error" />;
     case 'SCR-10':
       return <AiDraftInput />;
     case 'SCR-11':
