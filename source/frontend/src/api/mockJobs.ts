@@ -136,6 +136,7 @@ export const mockJobsApi = {
   },
 
   async create(input: JobCreateRequest): Promise<JobResponse> {
+    await waitForMockResponse('create');
     const location = validatedLocation(input.location);
     const id = `mock-job-${nextId++}`;
     const slug = (input.slug ?? input.title).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -242,6 +243,7 @@ export const mockJobsApi = {
   },
 
   async setAssignments(jobId: string, input: JobAssignmentsRequest): Promise<JobResponse> {
+    await waitForMockResponse('setAssignments');
     const current = getRecord(jobId);
     const ids = [...new Set(input.hiringManagerIds)];
     const assignedManagers = ids.map((id) => hiringManagers.find((manager) => manager.id === id));
