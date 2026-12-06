@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { ScreenLink as RouterLink, useScreenSearchParams, defaultStaffPath } from '../../routing';
+import { ScreenLink as RouterLink, useProductMode, useScreenNavigate, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
@@ -43,8 +43,10 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
 }
 
 export function LoginScreen({ forcedError = false, forceLoading = false }: { forcedError?: boolean; forceLoading?: boolean }) {
+  const navigate = useScreenNavigate();
   const location = useLocation();
   const auth = useAuth();
+  const productMode = useProductMode();
   const [searchParams] = useScreenSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -93,7 +95,10 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      await auth.login({ email: email.trim(), password });
+      const session = await auth.login({ email: email.trim(), password });
+      if (!productMode) {
+        navigate(session.user.role === 'Recruiter' ? '/screens/SCR-06' : '/screens/SCR-04');
+      }
     } catch {
       // AuthProvider stores the API error for the form to render.
     } finally {

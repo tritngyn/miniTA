@@ -1,5 +1,6 @@
-import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
+import { ScreenLink as RouterLink, scorecardScreenPath, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
+import { useAuth } from '../../auth/AuthProvider';
 import { ApplicantHeader } from '../../components/ApplicantHeader';
 import { Section } from '../../components/PageHeader';
 import { Surface, DetailList } from '../../components/Surface';
@@ -10,6 +11,7 @@ import { statusStyle, tokens } from '../../theme';
 
 export function ApplicantDetail() {
   const { applications, jobs } = useDemo();
+  const { user } = useAuth();
   const [searchParams] = useScreenSearchParams();
   const requestedId = searchParams.get('application');
   const scenario = searchParams.get('state');
@@ -19,6 +21,7 @@ export function ApplicantDetail() {
     applications.find((item) => item.id === (scenario === 'extraction-failed' ? 'APP-1045' : 'APP-1041')) ??
     applications[0];
   const job = jobs.find((item) => item.id === application.jobId);
+  const scorecardPath = scorecardScreenPath(application.id, user?.role);
   const extractionFailed = application.matchState === 'extraction-failed';
   const latestNotes = application.notes.slice(0, 2);
 
@@ -182,7 +185,7 @@ export function ApplicantDetail() {
                   variant="outlined"
                   sx={{ marginTop: '12px' }}
                   component={RouterLink}
-                  to={`/screens/SCR-19?application=${application.id}`}
+                  to={scorecardPath}
                 >
                   Open scorecard
                 </Button>
@@ -192,7 +195,7 @@ export function ApplicantDetail() {
                 <p style={{ margin: '0 0 12px', fontSize: 14, color: tokens.textSecondary }}>
                   No scorecard saved yet.
                 </p>
-                <Button size="small" variant="outlined" component={RouterLink} to={`/screens/SCR-19?application=${application.id}`}>
+                <Button size="small" variant="outlined" component={RouterLink} to={scorecardPath}>
                   Add a scorecard
                 </Button>
               </Surface>

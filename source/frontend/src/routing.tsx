@@ -109,6 +109,12 @@ export function defaultStaffPath(role: StaffRole) {
   return defaultPathForRole(role);
 }
 
+export function scorecardScreenPath(applicationId: string, role?: StaffRole) {
+  const params = new URLSearchParams({ application: applicationId });
+  if (role === 'HiringManager') params.set('state', 'hiring-manager');
+  return `/screens/SCR-19?${params.toString()}`;
+}
+
 export function ProtectedRoute({ children, roles }: { children: ReactNode; roles?: StaffRole[] }) {
   const { status, user, error, refreshSession } = useAuth();
   const location = useLocation();
@@ -116,7 +122,6 @@ export function ProtectedRoute({ children, roles }: { children: ReactNode; roles
   if (status === 'loading') {
     return <main role="status" aria-live="polite" style={{ padding: 32 }}>Loading your session…</main>;
   }
-
   if (status === 'error') {
     return (
       <main style={{ maxWidth: 620, margin: '64px auto', padding: '0 24px' }}>
@@ -127,7 +132,6 @@ export function ProtectedRoute({ children, roles }: { children: ReactNode; roles
       </main>
     );
   }
-
   if (status !== 'authenticated' || !user) {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
@@ -135,6 +139,5 @@ export function ProtectedRoute({ children, roles }: { children: ReactNode; roles
   if (roles && !roles.includes(user.role)) {
     return <Navigate to="/access-denied" replace state={{ from: location }} />;
   }
-
   return <>{children}</>;
 }
