@@ -1,4 +1,4 @@
-import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
+import { ScreenLink as RouterLink, useProductMode, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import { CandidateShell } from '../../components/AppShell';
@@ -6,8 +6,15 @@ import { Callout } from '../../components/Callout';
 import { Surface, DetailList } from '../../components/Surface';
 import { formatDate, useDemo } from '../../data/store';
 import { tokens } from '../../theme';
+import { ProductApplicationSubmitted } from './ProductApplicationSubmitted';
 
 export function ApplicationSubmitted() {
+  const productMode = useProductMode();
+  if (productMode) return <ProductApplicationSubmitted />;
+  return <PrototypeApplicationSubmitted />;
+}
+
+function PrototypeApplicationSubmitted() {
   const { applications, jobs } = useDemo();
   const [searchParams] = useScreenSearchParams();
   const requestedId = searchParams.get('application');

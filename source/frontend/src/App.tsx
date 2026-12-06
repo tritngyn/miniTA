@@ -121,7 +121,7 @@ export default function App() {
       <Route path="/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId/status" element={<StaffRoute screenId="SCR-20" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId" element={<StaffRoute screenId="SCR-17" />} />
-      <Route path="/public/jobs/:jobId/apply" element={<ScreenHost screenId="SCR-12" />} />
+      <Route path="/public/jobs/:slug/apply" element={<ScreenHost screenId="SCR-12" />} />
       <Route path="/public/jobs/:jobId" element={<ScreenHost screenId="SCR-22" />} />
       <Route path="/candidate/application-submitted" element={<ScreenHost screenId="SCR-14" />} />
       <Route path="/candidate/applications/:applicationId/submitted" element={<ScreenHost screenId="SCR-14" />} />
