@@ -102,7 +102,17 @@ no `updatedAt`, so the list/detail cannot show authoritative update times in rea
 
 The frontend does not block Job Details/JD edits based on lifecycle state because that restriction
 is still a proposal. The current backend `PATCH` endpoint returns `409` for non-Draft jobs; this
-response is shown as an API error. Job management does not implement rubric editing or publishing.
+response is shown as an API error. Product rubric editing uses the documented Draft-only
+`PUT /api/jobs/{job_id}/rubric` and approval uses the separate
+`POST /api/jobs/{job_id}/rubric/approve` endpoint. Screening questions are saved through the
+documented job `PATCH` field. Published and Closed rubrics are read-only in the product UI and
+the explicit mock API rejects their mutations with `409`. No rubric publishing workflow is part
+of this frontend milestone.
+
+The legacy gallery rubric fixture has group weights, including a “Screening responses” scoring
+group that is not part of the backend criterion contract. Gallery data remains unchanged. Product
+mock jobs expose independent, contract-shaped rubric instances and do not share mutable gallery
+rubric records. Real API mode uses only the documented endpoints and never falls back to mocks.
 
 ## Screens and scenarios
 
@@ -117,7 +127,7 @@ response is shown as an API error. Job management does not implement rubric edit
 | `/screens/SCR-05` | Create / edit job | `?state=new`, `?state=validation`, `?job=` |
 | `/screens/SCR-06` | Job postings | `?state=empty` |
 | `/screens/SCR-07` | Job detail, publish, close | `?state=draft`, `?state=closed`, `?job=` |
-| `/screens/SCR-08` | Rubric builder (manual) | `?job=` |
+| `/screens/SCR-08` | Rubric builder (manual); product equivalent `/jobs/:jobId/rubric` | `?job=` |
 | `/screens/SCR-09` | Rubric builder — error | preloaded invalid weights |
 | `/screens/SCR-10` | AI rubric draft — JD input | `?state=unavailable`, `?state=invalid` |
 | `/screens/SCR-11` | Review AI rubric draft | — |

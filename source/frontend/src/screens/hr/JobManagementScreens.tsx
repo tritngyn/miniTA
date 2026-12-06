@@ -394,9 +394,15 @@ export function ProductJobDetail() {
                   <div style={{ fontSize: 13, color: tokens.textMuted, marginTop: 4 }}>
                     {job.rubric?.criteria.length ?? 0} criteria{job.rubric?.approvedAt ? ` · Approved ${formatDate(job.rubric.approvedAt)}` : ''}
                   </div>
-                  {job.status !== 'Draft' ? <p style={{ margin: '12px 0 0', fontSize: 13, color: tokens.textSecondary }}>Rubric editing is unavailable after publication.</p> : null}
+                  <Button sx={{ mt: 1.5 }} size="small" variant="outlined" component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}/rubric`}>
+                    {job.status === 'Draft' ? 'Edit rubric' : 'View rubric'}
+                  </Button>
+                  {job.status !== 'Draft' ? <p style={{ margin: '8px 0 0', fontSize: 13, color: tokens.textSecondary }}>Rubric editing is unavailable after publication or closure.</p> : null}
                 </>
-              ) : <p style={{ margin: 0, color: tokens.textSecondary }}>No rubric has been created for this job.</p>}
+              ) : <>
+                <p style={{ margin: 0, color: tokens.textSecondary }}>No rubric has been created for this job.</p>
+                {job.status === 'Draft' ? <Button sx={{ mt: 1.5 }} size="small" variant="outlined" component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}/rubric`}>Create rubric</Button> : null}
+              </>}
             </Surface>
           </Section>
         </div>

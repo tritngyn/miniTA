@@ -7,6 +7,7 @@ import type {
   JobCreateRequest,
   JobResponse,
   JobUpdateRequest,
+  RubricUpdateRequest,
   RubricResponse,
 } from './types';
 
@@ -39,35 +40,13 @@ const hiringManagers: AssignedManagerResponse[] = users
     email: user.email,
   }));
 
-function rubricForJob(jobId: string): RubricResponse | null {
-  const rubric = fixtureRubrics.find((item) => item.jobId === jobId);
-  if (!rubric) return null;
-  const groups = [
-    ['Required skills', 'required_skill'],
-    ['Preferred skills', 'preferred_skill'],
-    ['Experience', 'experience'],
-    ['Screening responses', 'required_skill'],
-  ] as const;
-  return {
-    id: rubric.id,
-    status: rubric.approvalState,
-    approvedAt: rubric.approvedAt,
-    criteria: groups.map(([name, criterionType], index) => ({
-      id: `${rubric.id}-${index + 1}`,
-      name,
-      criterionType,
-      weight: String(rubric.weights[name]),
-      minMonths: criterionType === 'experience' ? Number(rubric.minYears) * 12 : null,
-      displayOrder: index + 1,
-    })),
-  };
-}
-
 function fixtureJob(jobId: string): JobResponse {
   const fixture = fixtureJobs.find((item) => item.id === jobId);
   if (!fixture) {
     throw new ApiError(404, { code: 'JOB_NOT_FOUND', message: 'Job was not found.' });
   }
+  const rubricFixture = fixtureRubrics.find((item) => item.jobId === jobId);
+  const rubricId = `mock-rubric-${jobId}`;
   return {
     id: fixture.id,
     slug: fixture.publicPath.split('/').filter(Boolean).at(-1) ?? fixture.id.toLowerCase(),
@@ -82,8 +61,21 @@ function fixtureJob(jobId: string): JobResponse {
       const manager = hiringManagers.find((item) => item.name === name);
       return manager ? [structuredClone(manager)] : [];
     }),
-    screeningQuestions: [],
-    rubric: rubricForJob(fixture.id),
+    screeningQuestions: (rubricFixture?.questions ?? []).map((question, index) => ({
+      id: `mock-question-${jobId}-${index + 1}`, prompt: question.prompt, isRequired: true, displayOrder: index + 1,
+    })),
+    // Create a contract-shaped, job-owned mock rubric. Legacy group weights include a
+    // screening-response score group that the backend contract does not support.
+    rubric: rubricFixture ? {
+      id: rubricId,
+      status: rubricFixture.approvalState,
+      approvedAt: rubricFixture.approvedAt ? `${rubricFixture.approvedAt}T00:00:00.000Z` : null,
+      criteria: [
+        { id: `${rubricId}-1`, name: rubricFixture.requiredSkills.join(', ') || 'Required skills', criterionType: 'required_skill', weight: '50', minMonths: null, displayOrder: 1 },
+        { id: `${rubricId}-2`, name: rubricFixture.preferredSkills.join(', ') || 'Preferred skills', criterionType: 'preferred_skill', weight: '20', minMonths: null, displayOrder: 2 },
+        { id: `${rubricId}-3`, name: rubricFixture.experienceNotes || 'Relevant experience', criterionType: 'experience', weight: '30', minMonths: Number(rubricFixture.minYears) * 12, displayOrder: 3 },
+      ],
+    } : null,
     updatedAt: `${fixture.updatedAt}T00:00:00.000Z`,
   };
 }
@@ -100,6 +92,20 @@ function getRecord(jobId: string) {
 
 function updatedCopy(job: JobResponse): JobResponse {
   return structuredClone({ ...job, updatedAt: new Date().toISOString() });
+}
+
+function requireDraft(job: JobResponse) {
+  if (job.status !== 'Draft') {
+    throw new ApiError(409, { code: 'JOB_NOT_DRAFT', message: 'Rubrics can only be changed while the job is Draft.' });
+  }
+}
+
+function weightCents(value: number | string) {
+  const normalized = String(value).trim();
+  if (!/^(?:\d+)(?:\.\d{1,2})?$/.test(normalized)) return null;
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.round(parsed * 100);
 }
 
 function validatedLocation(value: string | undefined) {
@@ -151,7 +157,7 @@ export const mockJobsApi = {
         isRequired: question.isRequired ?? true,
         displayOrder: question.displayOrder ?? index + 1,
       })),
-      rubric: { id: `mock-rubric-${id}`, status: 'Draft', approvedAt: null, criteria: [] },
+      rubric: null,
       updatedAt: new Date().toISOString(),
     };
     records = [job, ...records];
@@ -177,6 +183,60 @@ export const mockJobsApi = {
           displayOrder: question.displayOrder ?? index + 1,
         })) }
         : {}),
+    });
+    records = records.map((job) => job.id === jobId ? updated : job);
+    return structuredClone(updated);
+  },
+
+  async updateRubric(jobId: string, input: RubricUpdateRequest): Promise<JobResponse> {
+    await waitForMockResponse('updateRubric');
+    const current = getRecord(jobId);
+    requireDraft(current);
+    if (input.criteria.length === 0) {
+      throw new ApiError(422, { code: 'VALIDATION_ERROR', message: 'Add at least one rubric criterion.', fieldErrors: { criteria: 'Add at least one criterion.' } });
+    }
+    const invalidIndex = input.criteria.findIndex((criterion) =>
+      !criterion.name.trim() || weightCents(criterion.weight) === null ||
+      (criterion.criterionType === 'experience' && (!Number.isInteger(criterion.minMonths) || (criterion.minMonths ?? 0) < 1)),
+    );
+    if (invalidIndex >= 0) {
+      throw new ApiError(422, {
+        code: 'VALIDATION_ERROR', message: 'Check the highlighted rubric fields.',
+        fieldErrors: { [`criteria.${invalidIndex}`]: 'Enter a description, a positive weight and valid experience months.' },
+      });
+    }
+    const rubricId = current.rubric?.id ?? `mock-rubric-${jobId}`;
+    const updated = updatedCopy({
+      ...current,
+      rubric: {
+        id: rubricId,
+        // Editing an approved Draft rubric resets it to Draft, as the API contract specifies.
+        status: 'Draft', approvedAt: null,
+        criteria: input.criteria.map((criterion, index) => ({
+          id: criterion.id ?? `${rubricId}-criterion-${index + 1}-${nextId++}`,
+          name: criterion.name.trim(), criterionType: criterion.criterionType,
+          weight: String(criterion.weight).trim(),
+          minMonths: criterion.criterionType === 'experience' ? criterion.minMonths ?? null : null,
+          displayOrder: criterion.displayOrder ?? index + 1,
+        })),
+      },
+    });
+    records = records.map((job) => job.id === jobId ? updated : job);
+    return structuredClone(updated);
+  },
+
+  async approveRubric(jobId: string): Promise<JobResponse> {
+    await waitForMockResponse('approveRubric');
+    const current = getRecord(jobId);
+    requireDraft(current);
+    if (!current.rubric || current.rubric.criteria.length === 0 ||
+      current.rubric.criteria.some((criterion) => weightCents(criterion.weight) === null) ||
+      current.rubric.criteria.reduce((total, criterion) => total + (weightCents(criterion.weight) ?? 0), 0) !== 10000) {
+      throw new ApiError(422, { code: 'RUBRIC_WEIGHTS_INVALID', message: 'Rubric weights must be positive and total exactly 100%.', fieldErrors: { criteria: 'Weights must total exactly 100%.' } });
+    }
+    const updated = updatedCopy({
+      ...current,
+      rubric: { ...current.rubric, status: 'Approved', approvedAt: new Date().toISOString() },
     });
     records = records.map((job) => job.id === jobId ? updated : job);
     return structuredClone(updated);
