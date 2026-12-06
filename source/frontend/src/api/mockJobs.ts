@@ -10,6 +10,27 @@ import type {
   RubricResponse,
 } from './types';
 
+declare global {
+  interface Window {
+    __MINITA_MOCK_DELAY_MS__?: number;
+    __MINITA_MOCK_CALLS__?: Record<string, number>;
+    __MINITA_MOCK_FAILURES__?: Record<string, string>;
+  }
+}
+
+async function waitForMockResponse(operation: string) {
+  if (typeof window === 'undefined') return;
+  const calls = window.__MINITA_MOCK_CALLS__;
+  if (calls) calls[operation] = (calls[operation] ?? 0) + 1;
+  const delayMs = Math.max(0, window.__MINITA_MOCK_DELAY_MS__ ?? 0);
+  if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+  const failure = window.__MINITA_MOCK_FAILURES__?.[operation];
+  if (failure) {
+    delete window.__MINITA_MOCK_FAILURES__?.[operation];
+    throw new ApiError(503, { code: 'MOCK_REQUEST_FAILED', message: failure });
+  }
+}
+
 const hiringManagers: AssignedManagerResponse[] = users
   .filter((user) => user.role === 'Hiring Manager')
   .map((user, index) => ({
@@ -109,6 +130,7 @@ export const mockJobsApi = {
   },
 
   async create(input: JobCreateRequest): Promise<JobResponse> {
+    await waitForMockResponse('create');
     const location = validatedLocation(input.location);
     const id = `mock-job-${nextId++}`;
     const slug = (input.slug ?? input.title).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -137,6 +159,7 @@ export const mockJobsApi = {
   },
 
   async update(jobId: string, input: JobUpdateRequest): Promise<JobResponse> {
+    await waitForMockResponse('update');
     const current = getRecord(jobId);
     const location = input.location === undefined || input.location === null ? undefined : validatedLocation(input.location);
     const updated = updatedCopy({
@@ -160,6 +183,7 @@ export const mockJobsApi = {
   },
 
   async setAssignments(jobId: string, input: JobAssignmentsRequest): Promise<JobResponse> {
+    await waitForMockResponse('setAssignments');
     const current = getRecord(jobId);
     const ids = [...new Set(input.hiringManagerIds)];
     const assignedManagers = ids.map((id) => hiringManagers.find((manager) => manager.id === id));

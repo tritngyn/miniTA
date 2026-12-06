@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -172,6 +172,7 @@ export function ProductJobForm() {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const saveLock = useRef(false);
 
   useEffect(() => {
     if (isNew) return;
@@ -200,6 +201,7 @@ export function ProductJobForm() {
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saveLock.current) return;
     setAttempted(true);
     setNotice(null);
     setError(null);
@@ -214,6 +216,7 @@ export function ProductJobForm() {
       return;
     }
 
+    saveLock.current = true;
     setSaving(true);
     const body = {
       title: form.title.trim(),
@@ -236,6 +239,7 @@ export function ProductJobForm() {
       setError(errorMessage(cause));
       setFieldErrors(cause instanceof ApiError ? cause.fieldErrors : {});
     } finally {
+      saveLock.current = false;
       setSaving(false);
     }
   };
@@ -254,20 +258,20 @@ export function ProductJobForm() {
       <Box component="form" noValidate onSubmit={(event) => void save(event)} sx={{ maxWidth: 800 }} aria-busy={saving}>
         <Section title="Job details" description="Required fields cannot be empty or whitespace only." id="job-details">
           <div style={{ display: 'grid', gap: 16 }}>
-            <Field id="job-title" label="Job title" required value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} error={Boolean(titleError || fieldErrors.title)} helperText={titleError ?? fieldErrors.title ?? 'For example: Software Engineer (Frontend).'} />
+            <Field id="job-title" label="Job title" required value={form.title} disabled={saving} onChange={(event) => setForm({ ...form, title: event.target.value })} error={Boolean(titleError || fieldErrors.title)} helperText={titleError ?? fieldErrors.title ?? 'For example: Software Engineer (Frontend).'} />
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-              <Field id="job-department" select label="Department" value={form.department} onChange={(event) => setForm({ ...form, department: event.target.value })}>
+              <Field id="job-department" select label="Department" value={form.department} disabled={saving} onChange={(event) => setForm({ ...form, department: event.target.value })}>
                 {departments.map((department) => <MenuItem key={department} value={department}>{department}</MenuItem>)}
               </Field>
-              <Field id="job-employment-type" select label="Employment type" value={form.employmentType} onChange={(event) => setForm({ ...form, employmentType: event.target.value })}>
+              <Field id="job-employment-type" select label="Employment type" value={form.employmentType} disabled={saving} onChange={(event) => setForm({ ...form, employmentType: event.target.value })}>
                 {employmentTypes.map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}
               </Field>
             </div>
-            <Field id="job-location" label="Location" required value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} error={Boolean(locationError || fieldErrors.location)} helperText={locationError ?? fieldErrors.location} />
+            <Field id="job-location" label="Location" required value={form.location} disabled={saving} onChange={(event) => setForm({ ...form, location: event.target.value })} error={Boolean(locationError || fieldErrors.location)} helperText={locationError ?? fieldErrors.location} />
           </div>
         </Section>
         <Section title="Job description" description="The job description shown with the posting." id="job-description">
-          <Field id="job-description-input" label="Job description" required multiline minRows={8} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} error={Boolean(descriptionError || fieldErrors.description)} helperText={descriptionError ?? fieldErrors.description} />
+          <Field id="job-description-input" label="Job description" required multiline minRows={8} value={form.description} disabled={saving} onChange={(event) => setForm({ ...form, description: event.target.value })} error={Boolean(descriptionError || fieldErrors.description)} helperText={descriptionError ?? fieldErrors.description} />
         </Section>
         {error && !apiError ? <Alert severity="error" role="alert" sx={{ mb: 2 }}>{error}</Alert> : null}
         <div style={{ display: 'flex', gap: 10, marginTop: 24 }}>
@@ -294,6 +298,7 @@ export function ProductJobDetail() {
   const [savingAssignments, setSavingAssignments] = useState(false);
   const [assignmentFieldError, setAssignmentFieldError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const assignmentSaveLock = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -327,10 +332,12 @@ export function ProductJobDetail() {
   const assignedIds = job?.assignedManagers.map((manager) => manager.id).sort().join('|') ?? '';
   const selectedIds = [...selectedManagers].sort().join('|');
   const saveAssignments = async () => {
+    if (assignmentSaveLock.current) return;
     if (!job || !csrfToken) {
       setError(job ? 'Your session is missing its CSRF token. Sign in again before saving.' : 'Job details are unavailable.');
       return;
     }
+    assignmentSaveLock.current = true;
     setSavingAssignments(true);
     setError(null);
     setAssignmentFieldError(null);
@@ -350,6 +357,7 @@ export function ProductJobDetail() {
       setError(errorMessage(cause));
       if (cause instanceof ApiError) setAssignmentFieldError(cause.fieldErrors.hiringManagerIds ?? null);
     } finally {
+      assignmentSaveLock.current = false;
       setSavingAssignments(false);
     }
   };
@@ -401,7 +409,7 @@ export function ProductJobDetail() {
               {managerOptions.length > 0 ? (
                 <FormGroup aria-label="Hiring Managers">
                   {managerOptions.map((manager) => (
-                    <FormControlLabel key={manager.id} control={<Checkbox checked={selectedManagers.includes(manager.id)} onChange={(event) => setSelectedManagers((current) => event.target.checked ? [...current, manager.id] : current.filter((id) => id !== manager.id))} />} label={`${manager.name} (${manager.email})`} />
+                    <FormControlLabel key={manager.id} control={<Checkbox checked={selectedManagers.includes(manager.id)} disabled={savingAssignments} onChange={(event) => setSelectedManagers((current) => event.target.checked ? [...current, manager.id] : current.filter((id) => id !== manager.id))} />} label={`${manager.name} (${manager.email})`} />
                   ))}
                 </FormGroup>
               ) : (

@@ -189,6 +189,94 @@ try {
     await page.getByText('Draft', { exact: true }).waitFor();
   });
 
+  await check('product jobs: pending form and assignment saves lock controls, prevent duplicates, and preserve values', async () => {
+    const jobFieldIds = ['job-title', 'job-department', 'job-employment-type', 'job-location', 'job-description-input'];
+    const assertJobFieldsDisabled = async (disabled) => {
+      for (const id of jobFieldIds) {
+        assert(await page.locator(`#${id}`).isDisabled() === disabled, `${id} disabled state should be ${disabled}`);
+      }
+    };
+
+    await productLogin();
+    await spaGo('/jobs/new');
+    await page.evaluate(() => Object.assign(window, {
+      __MINITA_MOCK_DELAY_MS__: 2500,
+      __MINITA_MOCK_CALLS__: {},
+      __MINITA_MOCK_FAILURES__: { create: 'Mock job create failed.' },
+    }));
+    await page.locator('#job-title').fill('Create retry remains typed');
+    await page.locator('#job-location').fill('Remote');
+    await page.locator('#job-description-input').fill('A valid job description for the create retry.');
+    await page.getByRole('button', { name: 'Save as draft' }).click();
+    await page.waitForFunction(() => document.querySelector('#job-title')?.matches(':disabled'));
+    await assertJobFieldsDisabled(true);
+    await page.locator('form').first().evaluate((form) => { form.requestSubmit(); form.requestSubmit(); });
+    await page.getByRole('alert').filter({ hasText: 'Mock job create failed.' }).waitFor();
+    assert(await page.locator('#job-title').inputValue() === 'Create retry remains typed', 'failed create must preserve the title');
+    assert(await page.locator('#job-location').inputValue() === 'Remote', 'failed create must preserve the Location');
+    assert(await page.locator('#job-description-input').inputValue() === 'A valid job description for the create retry.', 'failed create must preserve the description');
+    await assertJobFieldsDisabled(false);
+    assert(await page.evaluate(() => window.__MINITA_MOCK_CALLS__?.create) === 1, 'duplicate create submissions must send one request');
+
+    await page.evaluate(() => { window.__MINITA_MOCK_FAILURES__ = {}; });
+    await page.getByRole('button', { name: 'Save as draft' }).click();
+    await page.waitForFunction(() => document.querySelector('#job-title')?.matches(':disabled'));
+    await page.waitForURL(/\/jobs\/mock-job-/);
+
+    await spaGo('/jobs/JOB-PD/edit');
+    await page.locator('#job-title').fill('Product Designer A');
+    await page.locator('#job-description-input').fill('Description A remains saved.');
+    await page.evaluate(() => Object.assign(window, { __MINITA_MOCK_CALLS__: {}, __MINITA_MOCK_FAILURES__: {} }));
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await page.waitForFunction(() => document.querySelector('#job-title')?.matches(':disabled'));
+    await assertJobFieldsDisabled(true);
+    await page.locator('form').first().evaluate((form) => { form.requestSubmit(); form.requestSubmit(); });
+    await page.getByText('Job details saved. The job status and rubric were not changed.').waitFor();
+    await assertJobFieldsDisabled(false);
+    assert(await page.evaluate(() => window.__MINITA_MOCK_CALLS__?.update) === 1, 'duplicate edit submissions must send one request');
+
+    await page.evaluate(() => { window.__MINITA_MOCK_FAILURES__ = { update: 'Mock job update failed.' }; });
+    await page.locator('#job-title').fill('Product Designer B');
+    await page.locator('#job-location').fill('Remote B');
+    await page.locator('#job-description-input').fill('Description B must stay after failure.');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await page.waitForFunction(() => document.querySelector('#job-title')?.matches(':disabled'));
+    await page.getByRole('alert').filter({ hasText: 'Mock job update failed.' }).waitFor();
+    assert(await page.locator('#job-title').inputValue() === 'Product Designer B', 'failed edit must preserve the title');
+    assert(await page.locator('#job-location').inputValue() === 'Remote B', 'failed edit must preserve the Location');
+    assert(await page.locator('#job-description-input').inputValue() === 'Description B must stay after failure.', 'failed edit must preserve the description');
+    await assertJobFieldsDisabled(false);
+
+    await spaGo('/jobs/JOB-PD');
+    const lena = page.getByLabel('Lena Fischer (lena.fischer@example.com)');
+    const marco = page.getByLabel('Marco Silva (marco.silva@example.com)');
+    await page.waitForFunction(() => document.querySelector('input[type="checkbox"]') !== null);
+    await lena.setChecked(!(await lena.isChecked()));
+    await page.evaluate(() => Object.assign(window, { __MINITA_MOCK_CALLS__: {}, __MINITA_MOCK_FAILURES__: {} }));
+    await page.getByRole('button', { name: 'Save assignments' }).click();
+    await page.waitForFunction(() => document.querySelector('input[type="checkbox"]')?.matches(':disabled'));
+    assert(await lena.isDisabled() && await marco.isDisabled(), 'assignment checkboxes must be disabled while saving');
+    assert(await page.getByRole('button', { name: /Saving/ }).isDisabled(), 'assignment save must be disabled while pending');
+    assert(await page.evaluate(() => window.__MINITA_MOCK_CALLS__?.setAssignments) === 1, 'assignment mutation should be in flight only once');
+    await page.getByText('Hiring Manager assignment saved. Job status and rubric remain unchanged.').waitFor();
+    assert(!(await lena.isDisabled()) && !(await marco.isDisabled()), 'assignment controls must return after success');
+
+    await lena.setChecked(!(await lena.isChecked()));
+    await page.evaluate(() => { window.__MINITA_MOCK_FAILURES__ = { setAssignments: 'Mock assignment update failed.' }; });
+    const selectedLena = await lena.isChecked();
+    const selectedMarco = await marco.isChecked();
+    await page.getByRole('button', { name: 'Save assignments' }).click();
+    await page.waitForFunction(() => document.querySelector('input[type="checkbox"]')?.matches(':disabled'));
+    await page.getByRole('alert').filter({ hasText: 'Mock assignment update failed.' }).waitFor();
+    assert(await lena.isChecked() === selectedLena && await marco.isChecked() === selectedMarco, 'failed assignment save must preserve selection');
+    assert(!(await lena.isDisabled()) && !(await marco.isDisabled()), 'assignment controls must return after failure');
+    await page.evaluate(() => {
+      delete window.__MINITA_MOCK_DELAY_MS__;
+      delete window.__MINITA_MOCK_CALLS__;
+      delete window.__MINITA_MOCK_FAILURES__;
+    });
+  });
+
   await check('product jobs: reassignment on Published, Closed and Draft preserves status and rubric', async () => {
     await productLogin();
     await spaGo('/jobs/JOB-UIX');
