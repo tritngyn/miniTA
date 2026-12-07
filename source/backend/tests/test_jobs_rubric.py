@@ -86,11 +86,15 @@ def test_reassignment_persists_history_and_changes_access(client, status):
             ).status_code == 403
 
             invalid = client.put(
-                assignments_url, headers=headers, json={"hiringManagerIds": ["usr_recruiter_01"]}
+                assignments_url, headers=headers,
+                json={"hiringManagerIds": ["usr_hm_02", "usr_recruiter_01"]},
             )
             assert invalid.status_code == 422
             assert invalid.json()["code"] == "INVALID_HIRING_MANAGER"
             assert "hiringManagerIds" in invalid.json()["fieldErrors"]
+            assert old_manager.get(job_url).status_code == 200
+            assert new_manager.get(job_url).status_code == 403
+            assert len(client.get(history_url).json()) == 1
 
             payload = {"hiringManagerIds": ["usr_hm_02", "usr_hm_02"]}
             updated = client.put(assignments_url, headers=headers, json=payload)
