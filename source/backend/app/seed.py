@@ -99,12 +99,13 @@ def seed_database(db: Session) -> dict[str, int]:
 
     db.flush()
 
+    # Seed assignments only for new jobs so reruns preserve recruiter changes.
     assignments = [
-        ("assign_01", "job_published_01", "usr_hm_01"),
-        ("assign_02", "job_draft_01", "usr_hm_02"),
+        ("assign_01", "job_published_01", "usr_hm_01", published_job),
+        ("assign_02", "job_draft_01", "usr_hm_02", draft_job),
     ]
-    for assign_id, job_id, hm_id in assignments:
-        if db.get(JobAssignment, assign_id) is None:
+    for assign_id, job_id, hm_id, existing_job in assignments:
+        if existing_job is None:
             db.add(
                 JobAssignment(
                     id=assign_id,
