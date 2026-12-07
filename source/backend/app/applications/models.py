@@ -1,6 +1,10 @@
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, func, text
+from sqlalchemy import (
+    CheckConstraint, DateTime, ForeignKey, Index, Numeric, String,
+    UniqueConstraint, func, text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -54,3 +58,30 @@ class ApplicationWorkItem(Base):
     kind: Mapped[str] = mapped_column(String(32), primary_key=True)
     status: Mapped[str] = mapped_column(String(32), server_default="Queued")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MatchResult(Base):
+    """The latest completed or failed matching result for an application."""
+
+    __tablename__ = "match_results"
+    __table_args__ = (
+        UniqueConstraint("application_id", name="uq_match_results_application_id"),
+        CheckConstraint(
+            "(result_state = 'Completed' AND score_percent IS NOT NULL "
+            "AND score_percent BETWEEN 0 AND 100) "
+            "OR (result_state = 'Failed' AND score_percent IS NULL)",
+            name="ck_match_results_state_score",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    application_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("applications.id", ondelete="CASCADE")
+    )
+    rubric_id: Mapped[str] = mapped_column(String(64), ForeignKey("rubrics.id"))
+    result_state: Mapped[str] = mapped_column(String(16))
+    score_percent: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    calculated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
