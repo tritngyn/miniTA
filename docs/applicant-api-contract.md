@@ -1,8 +1,8 @@
-# miniTA PA5 — Applicant Review API Contract v1
+# miniTA PA5 — Applicant Review API Contract v2
 
-**Status:** Proposed integration contract — not implemented or team-approved yet.  
+**Status:** Integration draft v2 — matching field names and state semantics aligned with Triết’s handoff; remaining application API proposals and implementation are not yet verified.  
 **Backend:** Phùng Gia Mẫn · **Frontend coordination:** Tống Vân Anh  
-**Basis:** PA4-miniTA(5), TC-01–05, TC-13, TC-16–18, TC-20; backend and frontend source at main 0e16c1d as supplied. The recovered historical contract output is incomplete. Endpoint naming and new fields below are proposals, not existing APIs.
+**Basis:** PA4-miniTA(5), TC-01–05, TC-13, TC-16–18, TC-20; backend and frontend source at main 0e16c1d as supplied. The recovered historical contract output is incomplete. Endpoint naming and non-matching technical conventions below remain proposals, not existing APIs. Matching contract source: Triết’s handoff supplied by Mẫn on 7 December 2026.
 
 ## 1. Conventions
 
@@ -60,8 +60,8 @@ All supplied filters combine with AND; the name/email search itself is OR. Pagin
       "jobTitle": "Frontend Engineer",
       "status": "Shortlisted",
       "submittedAt": "2026-12-02T04:00:00Z",
-      "matchingStatus": "Pending",
-      "matchingScore": null
+      "matchState": "Pending",
+      "matchScore": null
     }
   ],
   "total": 1,
@@ -98,9 +98,11 @@ Empty response uses `items: []`, `total: 0`, requested page and pageSize. `total
     "sizeBytes": 12345,
     "url": "/api/applications/app_demo_001/cv"
   },
-  "matchingStatus": "Pending",
-  "matchingScore": null,
-  "matchingEvidence": [],
+  "matchState": "Pending",
+  "matchScore": null,
+  "rubricId": "rubric_demo_001",
+  "calculatedAt": null,
+  "evidence": [],
   "permissions": {
     "canViewCv": true,
     "canReadNotes": false,
@@ -115,17 +117,35 @@ Example is a scoped HM on a Published job. `permissions` expresses business perm
 
 `submittedAt` maps from `Application.created_at`; `status` maps from `Application.status`. `answers` uses stored snapshots (`questionId`, `prompt`, `answer`). CV metadata maps from `cv_filename`/`cv_size`; generated URL is a protected endpoint, never a public storage path.
 
-### Matching integration (provisional interface)
+### Matching integration — aligned with Triết's handoff
 
-`matchingStatus`: `Pending | Completed | Failed | null` (`null` means result state unavailable/unknown, not necessarily Pending).
+- List returns `matchState: Pending | Completed | Failed` and `matchScore: number | null`.
+- Completed has a real score in [0,100], including 0. Pending and Failed return null; display N/A in the score field, with the separate state label distinguishing Pending from Failed.
+- Detail additionally returns `rubricId`, `calculatedAt`, and `evidence[]` ordered by the application's own rubric criterion order. Each completed criterion entry contains `criterionId`, `criterionLabel`, `criterionType`, `weightPercent`, `outcome` (Matched or Missing), `evidenceExcerpt`, and `evidenceNotFound`. Pending and Failed return `evidence: []`. No invented scores or supporting excerpts.
+- PA3 storage design uses `match_results` for the current result per application and `criterion_matches` for evidence per criterion. The existing submission path enqueues Matching work. The actual matching ORM models, columns, migration, and state mapping still need integration with Triết's implementation; this handoff is not proof those tables already exist.
+- Technical conventions proposed for frontend coordination (not explicitly typed in Triết's handoff): `rubricId` is the application's non-null rubric ID; `calculatedAt` is an ISO 8601 timestamp or null (null for Pending; Failed timestamp semantics need agreement); `criterionType` follows the existing rubric enum `required_skill | preferred_skill | experience`; `weightPercent` is numeric; `evidenceExcerpt` is string or null; `evidenceNotFound` is boolean. For Missing, excerpt is null and marker true; for Matched, excerpt contains supporting CV text and marker false. Confirm these types/nullability with Triết before integration.
+- A queued Matching work item can establish Pending. Do not infer Failed from missing result storage, or fabricate Completed data. Agree handling of missing work item/result and internal errors before exposing the integrated endpoint; never introduce a fourth public state or silently treat unknown as Completed.
+- Matching does not change official application status or status history. Score sorting uses actual completed scores, including 0, with nulls last.
 
-`matchingScore`: number in [0,100] for Completed; otherwise null. Completed 0 is a real result. Failed displays N/A, not 0. Pending displays Pending without a fabricated score. `matchingEvidence` is a proposed array of `{ criterionId: string; criterionName: string; weight: string; outcome: 'Matched' | 'Missing'; evidence: string | null }`. Missing has no invented evidence; frontend displays an explicit not-found marker. No completed/partial breakdown for Pending or Failed. Matching data must be sourced from the application's own approved rubric/result. Confirm persistence, enum mapping and evidence shape with matching owner before coding. Existing queued Matching work item can indicate Pending, but missing result storage alone must not be reported as a completed or failed result.
+Completed evidence example (fictional criterion, not an actual matching result):
+
+```json
+{
+  "criterionId": "crit_demo_001",
+  "criterionLabel": "JavaScript",
+  "criterionType": "required_skill",
+  "weightPercent": 40,
+  "outcome": "Matched",
+  "evidenceExcerpt": "Built a JavaScript application with React.",
+  "evidenceNotFound": false
+}
+```
 
 ### TypeScript draft
 
 ```ts
 export type ApplicationStatus = 'Applied' | 'Under Review' | 'Shortlisted' | 'Hired' | 'Rejected';
-export type MatchingStatus = 'Pending' | 'Completed' | 'Failed' | null;
+export type MatchState = 'Pending' | 'Completed' | 'Failed';
 export type ApplicationSort = 'newest' | 'oldest' | 'match_score';
 export interface ApplicationListQuery {
   q?: string;
@@ -144,8 +164,8 @@ export interface ApplicantSummary {
   jobTitle: string;
   status: ApplicationStatus;
   submittedAt: string;
-  matchingStatus: MatchingStatus;
-  matchingScore: number | null;
+  matchState: MatchState;
+  matchScore: number | null;
 }
 export interface ApplicantListResponse {
   items: ApplicantSummary[];
@@ -158,12 +178,16 @@ export interface ApplicantDetail extends ApplicantSummary {
   jobStatus: 'Draft' | 'Published' | 'Closed';
   answers: { questionId: string; prompt: string; answer: string }[];
   cv: { filename: string; sizeBytes: number; url: string };
-  matchingEvidence: {
+  rubricId: string;
+  calculatedAt: string | null;
+  evidence: {
     criterionId: string;
-    criterionName: string;
-    weight: string;
+    criterionLabel: string;
+    criterionType: 'required_skill' | 'preferred_skill' | 'experience';
+    weightPercent: number;
     outcome: 'Matched' | 'Missing';
-    evidence: string | null;
+    evidenceExcerpt: string | null;
+    evidenceNotFound: boolean;
   }[];
   permissions: {
     canViewCv: boolean;
@@ -214,4 +238,4 @@ Resource-specific codes are proposed additions to the existing error convention.
 - TC-18: Recruiter list, name/email, combined filters, newest/oldest/score sort, empty state, no business writes.
 - TC-20: explicit confirm/cancel, atomic history, invalid transitions under draft policy; dependent on decisions above.
 - Current jobs assignment endpoint only accepts Draft and replaces assignments without recording history in the shown function. Coordinate with jobs owner to support confirmed Published/Closed reassignment and assignment history before claiming full TC-04/11 coverage.
-- No matching-result or status-history model was shown in the supplied source. Coordinate ownership/migration order before adding schemas. Verify branch name and current source before implementing; no test has been run for this new contract.
+- Triết supplied the matching integration contract and PA3 table names; matching ORM/migration and status-history implementation remain unverified in the supplied source. Coordinate ownership/migration order before adding schemas. Verify branch name and current source before implementing; no test has been run for this new contract.
