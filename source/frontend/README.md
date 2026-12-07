@@ -29,7 +29,7 @@ npm run dev          # http://localhost:5173  (redirects to /gallery)
 | `npm run shoot:home` | Capture the homepage at 1280×800 and 390×844 into `redesigned/evidence` |
 | `npm run check:manifest` | Verify 22 Screen IDs, 28 image paths and the frozen basenames |
 | `npm run a11y` | axe (WCAG 2.0/2.1/2.2 A/AA), contrast pairs, keyboard trace, hover/selected/error states |
-| `npm run test:flows` | 43 functional checks: authentication, protected and public routes, job publish prerequisites, rubric validity, application errors, magic link, notes/scorecard/status independence |
+| `npm run test:flows` | Browser checks for authentication, job management and reassignment, rubric validity, applications, tracking and status flows |
 
 `shoot`, `a11y` and `test:flows` start `vite preview` themselves and stop it afterwards. If
 bundled Chromium is missing, the scripts fall back to the installed Chrome channel
@@ -67,13 +67,52 @@ to mock mode after an API error.
 | `/login` | Public staff sign-in | SCR-01 |
 | `/dashboard` | Recruiter | SCR-21 |
 | `/jobs`, `/jobs/new`, `/jobs/:jobId`, `/jobs/:jobId/edit` | Recruiter | SCR-06, SCR-05, SCR-07 |
-| `/applicants`, `/applicants/:applicationId`, `/applicants/:applicationId/scorecard` | Authenticated staff; backend remains authoritative for assignment access | SCR-04, SCR-17, SCR-19 |
+| `/applicants`, `/applicants/:applicationId` | Authenticated staff; backend remains authoritative for assignment access | SCR-04, SCR-17 |
+| `/applicants/:applicationId/scorecard` | Recruiter | SCR-19 |
+| `/hiring-manager/applicants/:applicationId/scorecard` | Hiring Manager | SCR-19 |
 | `/public/jobs/:slug`, `/public/jobs/:slug/apply`, `/candidate/tracking` | Public Candidate routes | SCR-22, SCR-12, SCR-15 |
 | `/access-denied` | Authenticated staff with an unsupported role | SCR-03 styling |
 
 These routes reuse prototype screen components and fixtures. The route/authentication work
 does not make the underlying jobs, applicants or candidate workflows API-integrated; those
 remain prototype behavior until their implementation milestones.
+
+## Job management routes and API limits
+
+Product routes `/jobs`, `/jobs/new`, `/jobs/:jobId`, and `/jobs/:jobId/edit` use the centralized
+jobs API client. `/screens/SCR-05`, `/screens/SCR-06`, and `/screens/SCR-07` remain the original
+prototype screens backed by the local demo store. Job creation uses `POST /api/jobs`, list/detail
+use `GET /api/jobs` and `GET /api/jobs/{jobId}`, edits use `PATCH /api/jobs/{jobId}`, and assignment
+changes use `PUT /api/jobs/{jobId}/assignments`. Mutations send the current CSRF token.
+
+The backend currently conflicts with confirmed reassignment behavior: `PUT /api/jobs/{jobId}/assignments`
+calls `_require_draft_job`, so it rejects Published and Closed jobs, while the confirmed rule permits
+Recruiters to change assignments in Draft, Published, and Closed. The backend routes also contain no
+Hiring Manager directory endpoint. Real mode therefore reports the missing directory contract rather
+than fabricating manager choices; assignment mutation uses the documented endpoint and displays its
+response. Mock mode supports the confirmed status behavior and records assignment changes in its
+in-memory session.
+
+Backend work is required before real-mode reassignment is complete: provide a Recruiter-authorized
+active Hiring Manager directory response with each manager's `id`, `name`, and `email`; allow the
+existing assignment operation in Draft, Published, and Closed; and persist each change in assignment
+history. The agreed directory route and history response contract must be supplied by the backend/API
+owners; the frontend does not assume new paths or fabricate history. Current `JobDetailOut` also has
+no `updatedAt`, so the list/detail cannot show authoritative update times in real mode.
+
+The frontend does not block Job Details/JD edits based on lifecycle state because that restriction
+is still a proposal. The current backend `PATCH` endpoint returns `409` for non-Draft jobs; this
+response is shown as an API error. Product rubric editing uses the documented Draft-only
+`PUT /api/jobs/{job_id}/rubric` and approval uses the separate
+`POST /api/jobs/{job_id}/rubric/approve` endpoint. Screening questions are saved through the
+documented job `PATCH` field. Published and Closed rubrics are read-only in the product UI and
+the explicit mock API rejects their mutations with `409`. No rubric publishing workflow is part
+of this frontend milestone.
+
+The legacy gallery rubric fixture has group weights, including a “Screening responses” scoring
+group that is not part of the backend criterion contract. Gallery data remains unchanged. Product
+mock jobs expose independent, contract-shaped rubric instances and do not share mutable gallery
+rubric records. Real API mode uses only the documented endpoints and never falls back to mocks.
 
 ## Screens and scenarios
 
@@ -88,7 +127,7 @@ remain prototype behavior until their implementation milestones.
 | `/screens/SCR-05` | Create / edit job | `?state=new`, `?state=validation`, `?job=` |
 | `/screens/SCR-06` | Job postings | `?state=empty` |
 | `/screens/SCR-07` | Job detail, publish, close | `?state=draft`, `?state=closed`, `?job=` |
-| `/screens/SCR-08` | Rubric builder (manual) | `?job=` |
+| `/screens/SCR-08` | Rubric builder (manual); product equivalent `/jobs/:jobId/rubric` | `?job=` |
 | `/screens/SCR-09` | Rubric builder — error | preloaded invalid weights |
 | `/screens/SCR-10` | AI rubric draft — JD input | `?state=unavailable`, `?state=invalid` |
 | `/screens/SCR-11` | Review AI rubric draft | — |
