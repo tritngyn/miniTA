@@ -79,6 +79,7 @@ def test_reassignment_persists_history_and_changes_access(client, status):
             _login(new_manager, "hm.frontend@minita.local")
             assert old_manager.get(job_url).status_code == 200
             assert new_manager.get(job_url).status_code == 403
+            assert job_id not in {row["id"] for row in new_manager.get("/api/jobs").json()}
             assert old_manager.get(history_url).status_code == 403
             assert old_manager.put(
                 assignments_url, headers=old_headers, json={"hiringManagerIds": []}
@@ -101,6 +102,7 @@ def test_reassignment_persists_history_and_changes_access(client, status):
             assert old_manager.get(job_url).status_code == 403
             assert job_id not in {row["id"] for row in old_manager.get("/api/jobs").json()}
             assert new_manager.get(job_url).status_code == 200
+            assert job_id in {row["id"] for row in new_manager.get("/api/jobs").json()}
 
             assert client.put(assignments_url, headers=headers, json=payload).status_code == 200
             changes = client.get(history_url).json()
@@ -118,6 +120,7 @@ def test_reassignment_persists_history_and_changes_access(client, status):
             assert cleared.status_code == 200
             assert cleared.json()["assignedManagers"] == []
             assert new_manager.get(job_url).status_code == 403
+            assert job_id not in {row["id"] for row in new_manager.get("/api/jobs").json()}
             assert client.get(history_url).json()[-1]["assignedManagers"] == []
     finally:
         with SessionLocal.begin() as db:
