@@ -116,7 +116,7 @@ class JobUpdateIn(BaseModel):
 
 
 class JobAssignmentsIn(BaseModel):
-    """Payload for setting Hiring Manager assignments on a Draft job."""
+    """Payload for replacing a job's Hiring Manager assignments."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -129,6 +129,19 @@ class AssignedManagerOut(BaseModel):
     id: str
     name: str
     email: str
+
+
+class AssignmentActorOut(BaseModel):
+    id: str
+    name: str
+
+
+class JobAssignmentChangeOut(BaseModel):
+    id: int
+    changed_at: datetime = Field(serialization_alias="changedAt")
+    changed_by: AssignmentActorOut = Field(serialization_alias="changedBy")
+    previous_managers: list[AssignedManagerOut] = Field(serialization_alias="previousManagers")
+    assigned_managers: list[AssignedManagerOut] = Field(serialization_alias="assignedManagers")
 
 
 class JobDetailOut(BaseModel):

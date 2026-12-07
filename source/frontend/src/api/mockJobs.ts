@@ -1,4 +1,5 @@
 import { ApiError } from './client';
+import { mockAuthApi } from './mockAuth';
 import { jobs as fixtureJobs, rubrics as fixtureRubrics, users } from '../data/fixtures';
 import type {
   AssignedManagerResponse,
@@ -258,8 +259,11 @@ export const mockJobsApi = {
     const currentIds = current.assignedManagers.map((manager) => manager.id).sort().join('|');
     const nextIds = nextManagers.map((manager) => manager.id).sort().join('|');
     if (currentIds !== nextIds) {
+      const { user } = await mockAuthApi.getSession();
       const historyEntry: JobAssignmentHistoryEntry = {
+        id: nextId++,
         changedAt: new Date().toISOString(),
+        changedBy: { id: user.id, name: user.name },
         previousManagers: structuredClone(current.assignedManagers),
         assignedManagers: structuredClone(nextManagers),
       };

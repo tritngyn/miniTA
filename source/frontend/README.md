@@ -85,20 +85,12 @@ prototype screens backed by the local demo store. Job creation uses `POST /api/j
 use `GET /api/jobs` and `GET /api/jobs/{jobId}`, edits use `PATCH /api/jobs/{jobId}`, and assignment
 changes use `PUT /api/jobs/{jobId}/assignments`. Mutations send the current CSRF token.
 
-The backend currently conflicts with confirmed reassignment behavior: `PUT /api/jobs/{jobId}/assignments`
-calls `_require_draft_job`, so it rejects Published and Closed jobs, while the confirmed rule permits
-Recruiters to change assignments in Draft, Published, and Closed. The backend routes also contain no
-Hiring Manager directory endpoint. Real mode therefore reports the missing directory contract rather
-than fabricating manager choices; assignment mutation uses the documented endpoint and displays its
-response. Mock mode supports the confirmed status behavior and records assignment changes in its
-in-memory session.
-
-Backend work is required before real-mode reassignment is complete: provide a Recruiter-authorized
-active Hiring Manager directory response with each manager's `id`, `name`, and `email`; allow the
-existing assignment operation in Draft, Published, and Closed; and persist each change in assignment
-history. The agreed directory route and history response contract must be supplied by the backend/API
-owners; the frontend does not assume new paths or fabricate history. Current `JobDetailOut` also has
-no `updatedAt`, so the list/detail cannot show authoritative update times in real mode.
+Recruiters use `GET /api/jobs/hiring-managers` to load active Hiring Managers and can replace
+assignments for Draft, Published and Closed jobs. `GET /api/jobs/{jobId}/assignment-history`
+returns changes in order, with `id`, `changedAt`, `changedBy` (ID and name),
+`previousManagers` and `assignedManagers`. History starts after migration
+`0005_job_assignment_history`. Mock mode keeps history in memory for the current session.
+The API still omits `updatedAt` from job details.
 
 The frontend does not block Job Details/JD edits based on lifecycle state because that restriction
 is still a proposal. The current backend `PATCH` endpoint returns `409` for non-Draft jobs; this
