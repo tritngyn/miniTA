@@ -366,7 +366,10 @@ export function ProductJobDetail() {
   if (error && !job) return <HrShell breadcrumb="Job postings"><Callout variant="error" role="alert" title="Could not load job details">{error}</Callout></HrShell>;
   if (!job) return <HrShell breadcrumb="Job postings"><Callout variant="error" role="alert" title="Job details unavailable">The job response was empty.</Callout></HrShell>;
 
-  const managerById = new Map([...job.assignedManagers, ...managerOptions].map((manager) => [manager.id, manager]));
+  const eligibleIds = new Set(managerOptions.map((manager) => manager.id));
+  const unavailableManagers = job.assignedManagers.filter((manager) => !eligibleIds.has(manager.id));
+  const assignmentChoices = [...managerOptions, ...unavailableManagers];
+  const canEditAssignments = !managerOptionsError && assignmentChoices.length > 0;
   const hasRubric = Boolean(job.rubric);
   const editPath = `/jobs/${encodeURIComponent(job.id)}/edit`;
 
@@ -412,29 +415,38 @@ export function ProductJobDetail() {
             <Surface>
               <p style={{ margin: '0 0 12px', color: tokens.textSecondary, fontSize: 13.5 }}>Recruiters can change assignments while a job is Draft, Published or Closed.</p>
               {managerOptionsError ? <Callout variant="info" role="status" title="Hiring Manager choices unavailable">{managerOptionsError}</Callout> : null}
-              {managerOptions.length > 0 ? (
+              {canEditAssignments ? (
                 <FormGroup aria-label="Hiring Managers">
-                  {managerOptions.map((manager) => (
-                    <FormControlLabel key={manager.id} control={<Checkbox checked={selectedManagers.includes(manager.id)} disabled={savingAssignments} onChange={(event) => setSelectedManagers((current) => event.target.checked ? [...current, manager.id] : current.filter((id) => id !== manager.id))} />} label={`${manager.name} (${manager.email})`} />
-                  ))}
+                  {assignmentChoices.map((manager) => {
+                    const selected = selectedManagers.includes(manager.id);
+                    const eligible = eligibleIds.has(manager.id);
+                    return (
+                      <FormControlLabel
+                        key={manager.id}
+                        control={<Checkbox checked={selected} disabled={savingAssignments || (!eligible && !selected)} onChange={(event) => setSelectedManagers((current) => event.target.checked ? [...current, manager.id] : current.filter((id) => id !== manager.id))} />}
+                        label={`${manager.name} (${manager.email})${eligible ? '' : ' — unavailable, remove to save'}`}
+                      />
+                    );
+                  })}
                 </FormGroup>
               ) : (
                 <p style={{ margin: '8px 0 0', fontSize: 14 }}>{job.assignedManagers.length ? job.assignedManagers.map((manager) => manager.name).join(', ') : 'Unassigned'}</p>
               )}
               {assignmentFieldError ? <p role="alert" style={{ margin: '8px 0 0', color: tokens.danger }}>{assignmentFieldError}</p> : null}
-              {managerOptions.length > 0 ? <Button sx={{ mt: 1 }} variant="contained" onClick={() => void saveAssignments()} disabled={savingAssignments || selectedIds === assignedIds}>{savingAssignments ? 'Saving…' : 'Save assignments'}</Button> : null}
+              {canEditAssignments ? <Button sx={{ mt: 1 }} variant="contained" onClick={() => void saveAssignments()} disabled={savingAssignments || selectedIds === assignedIds || selectedManagers.some((id) => !eligibleIds.has(id))}>{savingAssignments ? 'Saving…' : 'Save assignments'}</Button> : null}
               <div style={{ marginTop: 16 }}>
                 {assignmentHistoryError ? (
                   <Callout variant="info" role="status" title="Assignment history unavailable">{assignmentHistoryError}</Callout>
                 ) : assignmentHistory.length === 0 ? (
-                  <p role="status" style={{ margin: 0, color: tokens.textSecondary, fontSize: 13 }}>No assignment changes recorded in this mock session.</p>
+                  <p role="status" style={{ margin: 0, color: tokens.textSecondary, fontSize: 13 }}>No assignment changes recorded yet.</p>
                 ) : (
                   <div aria-label="Assignment history">
                     <h3 style={{ margin: '0 0 8px', fontSize: 14, fontWeight: 600 }}>Assignment history</h3>
                     <ol style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 8 }}>
-                      {[...assignmentHistory].reverse().map((entry, index) => (
-                        <li key={`${entry.changedAt}-${index}`} style={{ color: tokens.textSecondary, fontSize: 13 }}>
-                          <time dateTime={entry.changedAt}>{formatDate(entry.changedAt)}</time>{' '}
+                      {[...assignmentHistory].reverse().map((entry) => (
+                        <li key={entry.id} style={{ color: tokens.textSecondary, fontSize: 13 }}>
+                          <time dateTime={entry.changedAt}>{formatDate(entry.changedAt)}</time>{' · '}
+                          <span>{entry.changedBy.name}</span>{' · '}
                           <span>
                             {entry.previousManagers.map((manager) => manager.name).join(', ') || 'Unassigned'}{' → '}
                             {entry.assignedManagers.map((manager) => manager.name).join(', ') || 'Unassigned'}

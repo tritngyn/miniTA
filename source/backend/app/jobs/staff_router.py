@@ -13,6 +13,7 @@ from app.errors import AppError
 from app.jobs.models import (
     Job,
     JobAssignment,
+    JobAssignmentChange,
     Rubric,
     RubricCriterion,
     ScreeningQuestion,
@@ -20,6 +21,8 @@ from app.jobs.models import (
 )
 from app.jobs.staff_schemas import (
     AssignedManagerOut,
+    AssignmentActorOut,
+    JobAssignmentChangeOut,
     JobAssignmentsIn,
     JobCreateIn,
     JobDetailOut,
@@ -49,7 +52,7 @@ def _unique_slug(db: Session, base_text: str) -> str:
     return f"{candidate}-{uuid.uuid4().hex[:6]}"
 
 
-def _load_job_or_404(db: Session, job_id: str) -> Job:
+def _load_job_or_404(db: Session, job_id: str, *, lock: bool = False) -> Job:
     stmt = (
         select(Job)
         .options(
@@ -58,6 +61,8 @@ def _load_job_or_404(db: Session, job_id: str) -> Job:
         )
         .where(Job.id == job_id)
     )
+    if lock:
+        stmt = stmt.with_for_update(of=Job)
     job = db.scalar(stmt)
     if job is None:
         raise AppError(
@@ -77,12 +82,24 @@ def _require_draft_job(job: Job) -> None:
         )
 
 
+def _active_hiring_managers():
+    return (
+        select(StaffUser)
+        .where(StaffUser.role == "HiringManager", StaffUser.is_active.is_(True))
+        .order_by(StaffUser.full_name, StaffUser.id)
+    )
+
+
+def _manager_out(user: StaffUser) -> AssignedManagerOut:
+    return AssignedManagerOut(id=user.id, name=user.full_name, email=user.email)
+
+
 def _serialize_job(db: Session, job: Job) -> JobDetailOut:
     hm_rows = db.scalars(
         select(StaffUser)
         .join(JobAssignment, JobAssignment.hiring_manager_id == StaffUser.id)
         .where(JobAssignment.job_id == job.id)
-        .order_by(StaffUser.full_name)
+        .order_by(StaffUser.full_name, StaffUser.id)
     ).all()
 
     rubric_out: RubricOut | None = None
@@ -114,10 +131,7 @@ def _serialize_job(db: Session, job: Job) -> JobDetailOut:
         description=job.description,
         status=job.status,
         published_at=job.published_at,
-        assigned_managers=[
-            AssignedManagerOut(id=hm.id, name=hm.full_name, email=hm.email)
-            for hm in hm_rows
-        ],
+        assigned_managers=[_manager_out(hm) for hm in hm_rows],
         screening_questions=[
             ScreeningQuestionOut(
                 id=q.id,
@@ -200,6 +214,14 @@ def create_job(
     return _serialize_job(db, _load_job_or_404(db, job.id))
 
 
+@router.get("/hiring-managers", response_model=list[AssignedManagerOut])
+def list_hiring_managers(
+    _: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> list[AssignedManagerOut]:
+    return [_manager_out(manager) for manager in db.scalars(_active_hiring_managers())]
+
+
 @router.get("/{job_id}", response_model=JobDetailOut, status_code=status.HTTP_200_OK)
 def get_job_detail(
     job_id: str,
@@ -273,50 +295,82 @@ def update_draft_job(
 def set_job_assignments(
     job_id: str,
     payload: JobAssignmentsIn,
-    _: AuthContext = Depends(require_recruiter),
+    auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
-    """Replace Hiring Manager assignments on a Draft job."""
-    job = _load_job_or_404(db, job_id)
-    _require_draft_job(job)
-
-    unique_ids = list(dict.fromkeys(payload.hiring_manager_ids))
-    if unique_ids:
-        managers = db.scalars(
-            select(StaffUser).where(
-                StaffUser.id.in_(unique_ids),
-                StaffUser.role == "HiringManager",
-                StaffUser.is_active.is_(True),
-            )
-        ).all()
-        if len(managers) != len(unique_ids):
-            raise AppError(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                code="INVALID_HIRING_MANAGER",
-                message="One or more hiringManagerIds are invalid.",
-                field_errors={
-                    "hiringManagerIds": "All IDs must belong to active HiringManager accounts."
-                },
-            )
-
-    existing = db.scalars(
-        select(JobAssignment).where(JobAssignment.job_id == job.id)
-    ).all()
-    for row in existing:
-        db.delete(row)
-    db.flush()
-
-    for hm_id in unique_ids:
-        db.add(
-            JobAssignment(
-                id=f"assign_{uuid.uuid4().hex[:12]}",
-                job_id=job.id,
-                hiring_manager_id=hm_id,
-            )
+    """Replace Hiring Manager assignments and record the change atomically."""
+    # Serialize replacements so each history entry starts from the previous committed set.
+    job = _load_job_or_404(db, job_id, lock=True)
+    requested_ids = set(payload.hiring_manager_ids)
+    managers = db.scalars(
+        _active_hiring_managers().where(StaffUser.id.in_(requested_ids))
+    ).all() if requested_ids else []
+    if len(managers) != len(requested_ids):
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="INVALID_HIRING_MANAGER",
+            message="One or more hiringManagerIds are invalid.",
+            field_errors={
+                "hiringManagerIds": "All IDs must belong to active HiringManager accounts."
+            },
         )
 
+    existing = db.execute(
+        select(JobAssignment, StaffUser)
+        .join(StaffUser, StaffUser.id == JobAssignment.hiring_manager_id)
+        .where(JobAssignment.job_id == job.id)
+        .order_by(StaffUser.full_name, StaffUser.id)
+    ).all()
+    existing_ids = {manager.id for _, manager in existing}
+    if existing_ids != requested_ids:
+        for assignment, manager in existing:
+            if manager.id not in requested_ids:
+                db.delete(assignment)
+        for manager in managers:
+            if manager.id not in existing_ids:
+                db.add(JobAssignment(
+                    id=f"assign_{uuid.uuid4().hex[:12]}",
+                    job_id=job.id,
+                    hiring_manager_id=manager.id,
+                ))
+        db.add(JobAssignmentChange(
+            job_id=job.id,
+            changed_at=datetime.now(timezone.utc),
+            changed_by_id=auth.user.id,
+            changed_by_name=auth.user.full_name,
+            previous_managers=[_manager_out(manager).model_dump() for _, manager in existing],
+            assigned_managers=[_manager_out(manager).model_dump() for manager in managers],
+        ))
+        db.flush()
+
+    result = _serialize_job(db, job)
     db.commit()
-    return _serialize_job(db, _load_job_or_404(db, job.id))
+    return result
+
+
+@router.get("/{job_id}/assignment-history", response_model=list[JobAssignmentChangeOut])
+def list_assignment_history(
+    job_id: str,
+    _: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> list[JobAssignmentChangeOut]:
+    if db.get(Job, job_id) is None:
+        raise AppError(status_code=404, code="JOB_NOT_FOUND", message="Job was not found.")
+    changes = db.scalars(
+        select(JobAssignmentChange)
+        .where(JobAssignmentChange.job_id == job_id)
+        .order_by(JobAssignmentChange.id)
+    )
+    return [
+        JobAssignmentChangeOut(
+            id=change.id,
+            changed_at=change.changed_at,
+            changed_by=AssignmentActorOut(id=change.changed_by_id, name=change.changed_by_name),
+            previous_managers=change.previous_managers,
+            assigned_managers=change.assigned_managers,
+        )
+        for change in changes
+    ]
 
 
 @router.put("/{job_id}/rubric", response_model=JobDetailOut, status_code=status.HTTP_200_OK)

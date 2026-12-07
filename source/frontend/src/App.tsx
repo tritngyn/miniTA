@@ -45,7 +45,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-06':
       return productMode ? <ProductJobList /> : <JobList />;
     case 'SCR-07':
-      return productMode ? <ProductJobDetail /> : <JobDetail />;
+      return productMode ? <ProductJobDetail key={searchParams.get('job')} /> : <JobDetail />;
     case 'SCR-08':
       return productMode
         ? <ProductRubricBuilder />
