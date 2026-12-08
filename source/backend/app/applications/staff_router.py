@@ -4,12 +4,12 @@ from fastapi.responses import FileResponse
 
 from app.config import get_settings
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.applications.models import (
     Application,
-    ApplicationWorkItem,
+    MatchResult,
 )
 from app.applications.permissions import (
     application_scope,
@@ -22,7 +22,9 @@ from app.applications.staff_schemas import (
     ApplicantSummaryOut,
     ApplicationSort,
     ApplicationStatus,
+    CriterionEvidenceOut,
     CvMetadataOut,
+    MatchState,
     ScreeningAnswerOut,
 )
 from app.auth.dependencies import (
@@ -40,11 +42,19 @@ router = APIRouter(
 )
 
 
-def _matching_summary(work_status: str | None):
-    """Temporary matching adapter until the result model is integrated."""
+def _matching_summary(
+    result: MatchResult | None,
+) -> tuple[MatchState, float | None]:
+    """Convert the persisted matching result to the API contract."""
 
-    if work_status == "Queued":
+    if result is None:
         return "Pending", None
+
+    if result.result_state == "Completed":
+        return "Completed", float(result.score_percent)
+
+    if result.result_state == "Failed":
+        return "Failed", None
 
     raise AppError(
         status_code=503,
@@ -110,14 +120,6 @@ def list_applications(
             Application.status == status
         )
 
-    # Matching-score sorting requires the actual matching result model.
-    if sort == "match_score":
-        raise AppError(
-            status_code=503,
-            code="MATCH_SORT_UNAVAILABLE",
-            message="Matching score sorting is not available yet.",
-        )
-
     # Count authorized and filtered applications before pagination.
     count_stmt = (
         select(func.count(Application.id))
@@ -128,23 +130,20 @@ def list_applications(
     total = db.scalar(count_stmt) or 0
 
     # Fetch applications with job and matching work-item information.
+    # Fetch authorized applications with their current matching result.
     stmt = (
         select(
             Application,
             Job.title,
-            ApplicationWorkItem.status,
+            MatchResult,
         )
         .join(
             Job,
             Job.id == Application.job_id,
         )
         .outerjoin(
-            ApplicationWorkItem,
-            and_(
-                ApplicationWorkItem.application_id
-                == Application.id,
-                ApplicationWorkItem.kind == "Matching",
-            ),
+            MatchResult,
+            MatchResult.application_id == Application.id,
         )
         .where(*conditions)
     )
@@ -153,6 +152,12 @@ def list_applications(
     if sort == "oldest":
         stmt = stmt.order_by(
             Application.created_at.asc(),
+            Application.id.asc(),
+        )
+    elif sort == "match_score":
+        stmt = stmt.order_by(
+            MatchResult.score_percent.desc().nulls_last(),
+            Application.created_at.desc(),
             Application.id.asc(),
         )
     else:
@@ -170,9 +175,9 @@ def list_applications(
 
     items = []
 
-    for application, job_title, work_status in rows:
+    for application, job_title, match_result in rows:
         match_state, match_score = _matching_summary(
-            work_status
+            match_result
         )
 
         items.append(
@@ -247,18 +252,38 @@ def get_application_detail(
             message="The associated job was not found.",
         )
 
-    # Read the current matching work-item state.
-    work_status = db.scalar(
-        select(ApplicationWorkItem.status).where(
-            ApplicationWorkItem.application_id
-            == application.id,
-            ApplicationWorkItem.kind == "Matching",
+    # Retrieve the current matching result.
+    match_result = db.scalar(
+        select(MatchResult).where(
+            MatchResult.application_id == application.id,
         )
     )
 
     match_state, match_score = _matching_summary(
-        work_status
+        match_result
     )
+
+    calculated_at = None
+    evidence: list[CriterionEvidenceOut] = []
+
+    if match_result is not None:
+        calculated_at = match_result.calculated_at
+
+        if match_state == "Completed":
+            evidence = [
+                CriterionEvidenceOut(
+                    criterion_id=item.rubric_criterion_id,
+                    criterion_label=item.criterion_label,
+                    criterion_type=item.criterion_type_snapshot,
+                    weight_percent=float(
+                        item.weight_percent_snapshot
+                    ),
+                    outcome=item.outcome,
+                    evidence_excerpt=item.evidence_excerpt,
+                    evidence_not_found=item.evidence_not_found,
+                )
+                for item in match_result.criterion_matches
+            ]
 
     # Retrieve submitted screening-answer snapshots.
     answers = [
@@ -293,8 +318,8 @@ def get_application_detail(
         rubric_id=application.rubric_id,
         match_state=match_state,
         match_score=match_score,
-        calculated_at=None,
-        evidence=[],
+        calculated_at=calculated_at,
+        evidence=evidence,
         permissions=_build_permissions(auth, job),
     )
 

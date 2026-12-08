@@ -13,13 +13,24 @@ import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 from sqlalchemy import delete, select
-
-from app.applications.models import Application, ApplicationWorkItem
+from decimal import Decimal
+from app.applications.models import (
+    Application,
+    ApplicationWorkItem,
+    MatchResult,
+    CriterionMatch,
+)
 from app.applications.staff_schemas import ApplicantSummaryOut
 from app.auth.models import StaffSession
 from app.auth.security import hash_token
 from app.db import SessionLocal
-from app.jobs.models import Job, JobAssignment, Rubric, StaffUser
+from app.jobs.models import (
+    Job,
+    JobAssignment,
+    Rubric,
+    RubricCriterion,
+    StaffUser,
+)
 from app.main import app
 
 BASE = "/api/applications"
@@ -257,7 +268,363 @@ def test_matching_score_schema_accepts_zero():
     with pytest.raises(ValidationError):
         ApplicantSummaryOut(**fields, match_state="Completed", match_score=None)
 
+@pytest.fixture
+def matching_data(review_data):
+    d = review_data
+    a1, a2, a3, a4 = d.app_ids
 
-def test_score_sort_unavailable_until_matching_integration(client):
+    with SessionLocal.begin() as db:
+        db.add_all([
+            MatchResult(
+                id=f"mr_{a1}",
+                application_id=a1,
+                rubric_id=d.rubric_a,
+                result_state="Completed",
+                score_percent=Decimal("0.00"),
+            ),
+            MatchResult(
+                id=f"mr_{a2}",
+                application_id=a2,
+                rubric_id=d.rubric_a,
+                result_state="Completed",
+                score_percent=Decimal("85.50"),
+            ),
+            MatchResult(
+                id=f"mr_{a3}",
+                application_id=a3,
+                rubric_id=d.rubric_a,
+                result_state="Failed",
+                error_code="EXTRACTION_FAILED",
+            ),
+        ])
+
+    return d
+
+
+def test_matching_inbox_states_and_score_sort(
+    client, matching_data
+):
+    d = matching_data
+    a1, a2, a3, a4 = d.app_ids
+
     login(client, "recruiter@minita.local")
-    assert_error(client.get(BASE, params={"sort": "match_score"}), 503, "MATCH_SORT_UNAVAILABLE")
+
+    result = inbox(
+        client,
+        q=d.tag,
+        sort="match_score",
+    )
+
+    assert result["total"] == 4
+    assert ids(result) == [a2, a1, a4, a3]
+
+    items = {
+        item["id"]: item
+        for item in result["items"]
+    }
+
+    assert items[a1]["matchState"] == "Completed"
+    assert items[a1]["matchScore"] == 0
+
+    assert items[a2]["matchState"] == "Completed"
+    assert items[a2]["matchScore"] == 85.5
+
+    assert items[a3]["matchState"] == "Failed"
+    assert items[a3]["matchScore"] is None
+
+    assert items[a4]["matchState"] == "Pending"
+    assert items[a4]["matchScore"] is None
+
+
+def test_matching_score_sort_with_pagination(
+    client, matching_data
+):
+    d = matching_data
+    a1, a2, a3, a4 = d.app_ids
+
+    login(client, "recruiter@minita.local")
+
+    first = inbox(
+        client,
+        q=d.tag,
+        sort="match_score",
+        page=1,
+        pageSize=2,
+    )
+
+    second = inbox(
+        client,
+        q=d.tag,
+        sort="match_score",
+        page=2,
+        pageSize=2,
+    )
+
+    assert ids(first) == [a2, a1]
+    assert ids(second) == [a4, a3]
+    assert first["total"] == second["total"] == 4
+
+
+def test_matching_score_sort_preserves_hm_scope(
+    client, matching_data
+):
+    d = matching_data
+    _, a2, a3, _ = d.app_ids
+
+    login(client, "hm.backend@minita.local")
+
+    result = inbox(
+        client,
+        q=d.tag,
+        sort="match_score",
+    )
+
+    assert result["total"] == 2
+    assert ids(result) == [a2, a3]
+
+
+def test_matching_detail_states(
+    client, matching_data
+):
+    d = matching_data
+    a1, a2, a3, a4 = d.app_ids
+
+    login(client, "recruiter@minita.local")
+
+    expected = [
+        (a1, "Completed", 0),
+        (a2, "Completed", 85.5),
+        (a3, "Failed", None),
+        (a4, "Pending", None),
+    ]
+
+    for app_id, state, score in expected:
+        res = client.get(f"{BASE}/{app_id}")
+
+        assert res.status_code == 200, res.text
+
+        body = res.json()
+
+        assert body["matchState"] == state
+        assert body["matchScore"] == score
+        assert body["evidence"] == []
+
+        if state == "Pending":
+            assert body["calculatedAt"] is None
+        else:
+            assert body["calculatedAt"] is not None
+
+
+def test_matching_detail_preserves_hm_scope(
+    client, matching_data
+):
+    d = matching_data
+    a1, a2, a3, a4 = d.app_ids
+
+    login(client, "hm.backend@minita.local")
+
+    completed = client.get(f"{BASE}/{a2}")
+    assert completed.status_code == 200
+    assert completed.json()["matchScore"] == 85.5
+
+    failed = client.get(f"{BASE}/{a3}")
+    assert failed.status_code == 200
+    assert failed.json()["matchState"] == "Failed"
+
+    for app_id in [a1, a4]:
+        assert_error(
+            client.get(f"{BASE}/{app_id}"),
+            403,
+            "FORBIDDEN",
+        )
+
+@pytest.fixture
+def matching_evidence_data(matching_data):
+    d = matching_data
+    _, a2, a3, _ = d.app_ids
+
+    criterion_1 = f"crit_1_{d.tag}"
+    criterion_2 = f"crit_2_{d.tag}"
+
+    with SessionLocal.begin() as db:
+        db.add_all([
+            RubricCriterion(
+                id=criterion_1,
+                rubric_id=d.rubric_a,
+                name="Python & FastAPI",
+                criterion_type="required_skill",
+                weight=Decimal("85.50"),
+                display_order=1,
+            ),
+            RubricCriterion(
+                id=criterion_2,
+                rubric_id=d.rubric_a,
+                name="PostgreSQL",
+                criterion_type="preferred_skill",
+                weight=Decimal("14.50"),
+                display_order=2,
+            ),
+        ])
+
+        db.flush()
+
+        # Insert in reverse order to verify display_order.
+        db.add_all([
+            CriterionMatch(
+                id=f"cm_2_{d.tag}",
+                match_result_id=f"mr_{a2}",
+                rubric_criterion_id=criterion_2,
+                criterion_label="PostgreSQL",
+                criterion_type_snapshot="preferred_skill",
+                weight_percent_snapshot=Decimal("14.50"),
+                outcome="Missing",
+                evidence_excerpt=None,
+                evidence_not_found=True,
+                display_order=2,
+            ),
+            CriterionMatch(
+                id=f"cm_1_{d.tag}",
+                match_result_id=f"mr_{a2}",
+                rubric_criterion_id=criterion_1,
+                criterion_label="Python & FastAPI",
+                criterion_type_snapshot="required_skill",
+                weight_percent_snapshot=Decimal("85.50"),
+                outcome="Matched",
+                evidence_excerpt="Built REST APIs using FastAPI",
+                evidence_not_found=False,
+                display_order=1,
+            ),
+            # Simulate residual evidence on a failed result.
+            CriterionMatch(
+                id=f"cm_failed_{d.tag}",
+                match_result_id=f"mr_{a3}",
+                rubric_criterion_id=criterion_1,
+                criterion_label="Python & FastAPI",
+                criterion_type_snapshot="required_skill",
+                weight_percent_snapshot=Decimal("85.50"),
+                outcome="Matched",
+                evidence_excerpt="Residual evidence",
+                evidence_not_found=False,
+                display_order=1,
+            ),
+        ])
+
+    return SimpleNamespace(
+        data=d,
+        criterion_1=criterion_1,
+        criterion_2=criterion_2,
+    )
+
+@pytest.mark.parametrize("role", ["recruiter", "hm"])
+def test_matching_detail_returns_ordered_evidence(
+    client, matching_evidence_data, role
+):
+    fixture = matching_evidence_data
+    d = fixture.data
+    app_id = d.app_ids[1]
+
+    login(
+        client,
+        "recruiter@minita.local"
+        if role == "recruiter"
+        else "hm.backend@minita.local",
+    )
+
+    res = client.get(f"{BASE}/{app_id}")
+
+    assert res.status_code == 200, res.text
+
+    body = res.json()
+
+    assert body["rubricId"] == d.rubric_a
+    assert body["matchState"] == "Completed"
+    assert body["matchScore"] == 85.5
+    assert body["calculatedAt"] is not None
+
+    assert body["evidence"] == [
+        {
+            "criterionId": fixture.criterion_1,
+            "criterionLabel": "Python & FastAPI",
+            "criterionType": "required_skill",
+            "weightPercent": 85.5,
+            "outcome": "Matched",
+            "evidenceExcerpt": "Built REST APIs using FastAPI",
+            "evidenceNotFound": False,
+        },
+        {
+            "criterionId": fixture.criterion_2,
+            "criterionLabel": "PostgreSQL",
+            "criterionType": "preferred_skill",
+            "weightPercent": 14.5,
+            "outcome": "Missing",
+            "evidenceExcerpt": None,
+            "evidenceNotFound": True,
+        },
+    ]
+
+
+def test_failed_matching_does_not_expose_evidence(
+    client, matching_evidence_data
+):
+    d = matching_evidence_data.data
+    app_id = d.app_ids[2]
+
+    login(client, "recruiter@minita.local")
+
+    res = client.get(f"{BASE}/{app_id}")
+
+    assert res.status_code == 200, res.text
+
+    body = res.json()
+
+    assert body["matchState"] == "Failed"
+    assert body["matchScore"] is None
+    assert body["evidence"] == []
+    assert "Residual evidence" not in res.text
+
+
+def test_matching_evidence_denied_after_reassignment(
+    client, matching_evidence_data
+):
+    d = matching_evidence_data.data
+    app_id = d.app_ids[1]
+    path = f"{BASE}/{app_id}"
+
+    with TestClient(app) as old_hm, TestClient(app) as new_hm:
+        login(old_hm, "hm.backend@minita.local")
+        login(new_hm, d.hm2_email)
+
+        headers = login(
+            client,
+            "recruiter@minita.local",
+        )
+
+        before = old_hm.get(path)
+
+        assert before.status_code == 200
+        assert len(before.json()["evidence"]) == 2
+
+        assert_error(
+            new_hm.get(path),
+            403,
+            "FORBIDDEN",
+        )
+
+        res = client.put(
+            f"/api/jobs/{d.job_a}/assignments",
+            headers=headers,
+            json={"hiringManagerIds": ["usr_hm_02"]},
+        )
+
+        assert res.status_code == 200, res.text
+
+        assert_error(
+            old_hm.get(path),
+            403,
+            "FORBIDDEN",
+        )
+
+        after = new_hm.get(path)
+
+        assert after.status_code == 200
+        assert after.json()["evidence"] == before.json()["evidence"]
