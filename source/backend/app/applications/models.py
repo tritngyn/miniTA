@@ -1,8 +1,12 @@
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, func, text
+from sqlalchemy import (
+    Boolean, CheckConstraint, DateTime, ForeignKey, Index, Numeric, String,
+    Text, UniqueConstraint, false, func, text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 
@@ -54,3 +58,76 @@ class ApplicationWorkItem(Base):
     kind: Mapped[str] = mapped_column(String(32), primary_key=True)
     status: Mapped[str] = mapped_column(String(32), server_default="Queued")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MatchResult(Base):
+    """The latest completed or failed matching result for an application."""
+
+    __tablename__ = "match_results"
+    __table_args__ = (
+        UniqueConstraint("application_id", name="uq_match_results_application_id"),
+        CheckConstraint(
+            "(result_state = 'Completed' AND score_percent IS NOT NULL "
+            "AND score_percent BETWEEN 0 AND 100) "
+            "OR (result_state = 'Failed' AND score_percent IS NULL)",
+            name="ck_match_results_state_score",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    application_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("applications.id", ondelete="CASCADE")
+    )
+    rubric_id: Mapped[str] = mapped_column(String(64), ForeignKey("rubrics.id"))
+    result_state: Mapped[str] = mapped_column(String(16))
+    score_percent: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    calculated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    criterion_matches: Mapped[list["CriterionMatch"]] = relationship(
+        order_by=lambda: (CriterionMatch.display_order, CriterionMatch.id),
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class CriterionMatch(Base):
+    """The outcome and evidence for one criterion, as evaluated at matching time."""
+
+    __tablename__ = "criterion_matches"
+    __table_args__ = (
+        UniqueConstraint(
+            "match_result_id", "rubric_criterion_id", name="uq_criterion_matches_result_criterion"
+        ),
+        CheckConstraint(
+            "criterion_type_snapshot IN ('required_skill', 'preferred_skill', 'experience')",
+            name="ck_criterion_matches_type",
+        ),
+        CheckConstraint(
+            "weight_percent_snapshot > 0 AND weight_percent_snapshot <= 100",
+            name="ck_criterion_matches_weight",
+        ),
+        CheckConstraint("outcome IN ('Matched', 'Missing')", name="ck_criterion_matches_outcome"),
+        CheckConstraint(
+            "(evidence_excerpt IS NULL) = evidence_not_found",
+            name="ck_criterion_matches_evidence",
+        ),
+        CheckConstraint("display_order > 0", name="ck_criterion_matches_display_order"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    match_result_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("match_results.id", ondelete="CASCADE")
+    )
+    rubric_criterion_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("rubric_criteria.id")
+    )
+    criterion_label: Mapped[str] = mapped_column(String(255))
+    criterion_type_snapshot: Mapped[str] = mapped_column(String(32))
+    weight_percent_snapshot: Mapped[Decimal] = mapped_column(Numeric(5, 2))
+    outcome: Mapped[str] = mapped_column(String(16))
+    evidence_excerpt: Mapped[str | None] = mapped_column(Text)
+    evidence_not_found: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    display_order: Mapped[int]
