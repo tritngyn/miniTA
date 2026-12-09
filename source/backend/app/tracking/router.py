@@ -1,26 +1,49 @@
-from datetime import datetime, timezone
+import logging
+import smtplib
+from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.applications.models import Application, ApplicationWorkItem
+from app.applications.router import email_address
 from app.auth.dependencies import AuthContext, require_recruiter
-from app.auth.security import hash_token
+from app.auth.security import generate_token, hash_token
+from app.config import get_settings
 from app.db import get_db
 from app.errors import AppError, error_payload
-from app.tracking.models import ApplicationTrackingToken
+from app.tracking.models import (
+    ApplicationTrackingRecoveryChallenge,
+    ApplicationTrackingToken,
+)
+from app.tracking.worker import (
+    DeliveryUnknown,
+    TrackingRecipient,
+    send_recovery_challenge_email,
+)
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["tracking"])
 PRIVATE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+RECOVERY_CHALLENGE_LIFETIME = timedelta(minutes=15)
+RECOVERY_REQUEST_MESSAGE = (
+    "If the details match an application, a verification email will be sent."
+)
 
 
 class TrackingRequest(BaseModel):
     token: str = Field(min_length=1, max_length=128)
+
+
+class TrackingRecoveryRequest(BaseModel):
+    referenceCode: str = Field(min_length=1, max_length=64)
+    email: str = Field(min_length=1, max_length=255)
 
 
 class TrackingOut(BaseModel):
@@ -74,6 +97,55 @@ def view_tracking(
         phone=application.phone,
         officialStatus=application.status,
     )
+
+
+@router.post("/api/public/tracking/recovery/request", status_code=202)
+def request_tracking_recovery(
+    body: TrackingRecoveryRequest,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, str]:
+    response.headers.update(PRIVATE_HEADERS)
+    result = {"message": RECOVERY_REQUEST_MESSAGE}
+
+    try:
+        normalized_email = email_address.validate_python(body.email.strip()).casefold()
+    except ValidationError:
+        return result
+
+    with db.begin():
+        application = db.scalar(
+            select(Application).where(
+                Application.reference_code == body.referenceCode.strip(),
+                Application.email_normalized == normalized_email,
+            )
+        )
+        if application is None:
+            return result
+
+        challenge = generate_token()
+        now = utc_now()
+        db.add(
+            ApplicationTrackingRecoveryChallenge(
+                token_hash=hash_token(challenge),
+                application_id=application.id,
+                issued_at=now,
+                expires_at=now + RECOVERY_CHALLENGE_LIFETIME,
+            )
+        )
+        recipient = TrackingRecipient(
+            email=application.email,
+            reference_code=application.reference_code,
+        )
+
+    try:
+        send_recovery_challenge_email(get_settings(), recipient, challenge)
+    except DeliveryUnknown:
+        logger.warning("Tracking recovery email delivery is unknown")
+    except (OSError, smtplib.SMTPException, ValueError):
+        logger.warning("Tracking recovery email could not be sent")
+
+    return result
 
 
 @router.get(
