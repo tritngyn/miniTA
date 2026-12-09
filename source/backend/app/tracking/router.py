@@ -22,9 +22,11 @@ from app.tracking.models import (
     ApplicationTrackingToken,
 )
 from app.tracking.worker import (
+    TRACKING_LIFETIME,
     DeliveryUnknown,
     TrackingRecipient,
     send_recovery_challenge_email,
+    send_tracking_email,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,8 @@ class TrackingRecoveryRequest(BaseModel):
     referenceCode: str = Field(min_length=1, max_length=64)
     email: str = Field(min_length=1, max_length=255)
 
+class TrackingRecoveryVerifyRequest(BaseModel):
+    challenge: str = Field(min_length=1, max_length=128)
 
 class TrackingOut(BaseModel):
     referenceCode: str
@@ -147,6 +151,109 @@ def request_tracking_recovery(
 
     return result
 
+@router.post("/api/public/tracking/recovery/verify", response_model=None)
+
+def verify_tracking_recovery(
+    body: TrackingRecoveryVerifyRequest,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, str] | JSONResponse:
+    response.headers.update(PRIVATE_HEADERS)
+    challenge_hash = hash_token(body.challenge.strip())
+    delivery_unknown = False
+
+    try:
+        with db.begin():
+            challenge = db.get(
+                ApplicationTrackingRecoveryChallenge,
+                challenge_hash,
+                with_for_update=True,
+            )
+            if (
+                challenge is None
+                or challenge.used_at is not None
+                or challenge.expires_at <= utc_now()
+            ):
+                return JSONResponse(
+                    status_code=400,
+                    headers=PRIVATE_HEADERS,
+                    content=error_payload(
+                        "INVALID_RECOVERY_CHALLENGE",
+                        "This verification challenge is invalid, expired, or already used.",
+                    ),
+                )
+
+            application = db.get(
+                Application,
+                challenge.application_id,
+                with_for_update=True,
+            )
+            if application is None or challenge.expires_at <= utc_now():
+                return JSONResponse(
+                    status_code=400,
+                    headers=PRIVATE_HEADERS,
+                    content=error_payload(
+                        "INVALID_RECOVERY_CHALLENGE",
+                        "This verification challenge is invalid, expired, or already used.",
+                    ),
+                )
+
+            now = utc_now()
+            active_token = db.scalar(
+                select(ApplicationTrackingToken).where(
+                    ApplicationTrackingToken.application_id == application.id,
+                    ApplicationTrackingToken.revoked_at.is_(None),
+                )
+            )
+            if active_token is not None:
+                active_token.revoked_at = now
+                db.flush()
+
+            raw_token = generate_token()
+            db.add(
+                ApplicationTrackingToken(
+                    token_hash=hash_token(raw_token),
+                    application_id=application.id,
+                    issued_at=now,
+                    expires_at=now + TRACKING_LIFETIME,
+                )
+            )
+            challenge.used_at = now
+            db.flush()
+
+            recipient = TrackingRecipient(
+                email=application.email,
+                reference_code=application.reference_code,
+            )
+            try:
+                send_tracking_email(get_settings(), recipient, raw_token)
+            except DeliveryUnknown:
+                delivery_unknown = True
+
+    except (OSError, smtplib.SMTPException, ValueError):
+        logger.warning("Replacement tracking email could not be sent")
+        return JSONResponse(
+            status_code=503,
+            headers=PRIVATE_HEADERS,
+            content=error_payload(
+                "TRACKING_EMAIL_UNAVAILABLE",
+                "The tracking email could not be sent. Please try again.",
+            ),
+        )
+
+    if delivery_unknown:
+        return JSONResponse(
+            status_code=202,
+            headers=PRIVATE_HEADERS,
+            content={
+                "message": (
+                    "Your new link was issued, but email delivery could not be "
+                    "confirmed. Please check your inbox."
+                ),
+            },
+        )
+
+    return {"message": "Your new tracking link has been sent."}
 
 @router.get(
     "/api/applications/{application_id}/email-delivery",
