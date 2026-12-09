@@ -114,6 +114,28 @@ group that is not part of the backend criterion contract. Gallery data remains u
 mock jobs expose independent, contract-shaped rubric instances and do not share mutable gallery
 rubric records. Real API mode uses only the documented endpoints and never falls back to mocks.
 
+## Applicant inbox and detail — provisional API contract v1
+
+Product `/applicants` (SCR-04) and `/applicants/:applicationId` (SCR-17) use the typed applicant
+API and explicit synthetic mocks. The proposed contract source is
+`origin/feature/gman-applicant-review:docs/applicant-api-contract.md` (Applicant Review API Contract
+v1, commit `ea6c57d`); it is marked proposed and not team-approved. Real mode constructs same-origin
+requests for `GET /api/applications`, `GET /api/applications/{applicationId}`, and the protected
+binary CV routes, using the existing session cookie and no client-supplied role or user ID.
+
+The checked-out backend does not yet implement those read or CV endpoints. Its application router
+currently exposes only anonymous `POST /api/public/jobs/{slug}/applications`. The product inbox and
+detail therefore must not be described as verified against a running backend; real-mode request
+construction and error handling are tested with browser interception. Mock mode scopes Hiring
+Manager data to assigned, Shortlisted applications before filtering, sorting, pagination, or totals.
+Mock candidate records and PDFs are synthetic and isolated from the legacy gallery fixtures.
+
+Matching status, score, and evidence fields remain provisional and require coordination with Triết.
+Matching-score sorting is disabled in real mode until the matching integration is confirmed. Hiring
+Manager filtering is also provisional under O-1. Internal notes, scorecard editing, and status
+mutation are not implemented by this PR; product detail does not link to their prototype screens.
+Status policy Q-A1, Closed-job mutation policy Q-A4, and contract alignment remain unresolved.
+
 ## Screens and scenarios
 
 | Route | Screen | Scenarios |

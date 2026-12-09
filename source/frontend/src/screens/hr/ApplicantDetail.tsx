@@ -1,4 +1,4 @@
-import { ScreenLink as RouterLink, scorecardScreenPath, useScreenSearchParams } from '../../routing';
+import { ScreenLink as RouterLink, scorecardScreenPath, useProductMode, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import { useAuth } from '../../auth/AuthProvider';
 import { ApplicantHeader } from '../../components/ApplicantHeader';
@@ -8,8 +8,15 @@ import { Callout } from '../../components/Callout';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import { formatDate, useDemo } from '../../data/store';
 import { statusStyle, tokens } from '../../theme';
+import { ProductApplicantDetail } from './ProductApplicantDetail';
 
 export function ApplicantDetail() {
+  const productMode = useProductMode();
+  if (productMode) return <ProductApplicantDetail />;
+  return <PrototypeApplicantDetail />;
+}
+
+function PrototypeApplicantDetail() {
   const { applications, jobs } = useDemo();
   const { user } = useAuth();
   const [searchParams] = useScreenSearchParams();
