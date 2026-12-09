@@ -57,9 +57,12 @@ export function ProductApplicationForm() {
   const [duplicateMessage, setDuplicateMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [privacyNoticeOpen, setPrivacyNoticeOpen] = useState(false);
+  const [errorFocusVersion, setErrorFocusVersion] = useState(0);
   const submitLock = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const errorSummaryRef = useRef<HTMLDivElement>(null);
+  const requestErrorRef = useRef<HTMLDivElement>(null);
+  const duplicateErrorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -145,8 +148,13 @@ export function ProductApplicationForm() {
   ].filter((message): message is string => Boolean(message)))] : [];
 
   useEffect(() => {
-    if (attempted && summaryMessages.length) errorSummaryRef.current?.focus();
-  }, [attempted, summaryMessages.length]);
+    if (!errorFocusVersion) return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = errorSummaryRef.current ?? requestErrorRef.current ?? duplicateErrorRef.current;
+      target?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [errorFocusVersion]);
 
   const clearServerError = (key: string) => {
     setServerErrors((current) => {
@@ -209,7 +217,11 @@ export function ProductApplicationForm() {
       localErrors.fullName || localErrors.email || localErrors.phone ||
       localErrors.answers.some(Boolean) || localErrors.cv || localErrors.consent,
     );
-    if (clientHasErrors || !job || !slug || !cv || job.status !== 'Published') return;
+    if (clientHasErrors) {
+      setErrorFocusVersion((current) => current + 1);
+      return;
+    }
+    if (!job || !slug || !cv || job.status !== 'Published') return;
 
     submitLock.current = true;
     setSubmitting(true);
@@ -252,6 +264,7 @@ export function ProductApplicationForm() {
         setRequestError({ code: 'REQUEST_FAILED', message: getErrorMessage(cause) });
       }
       setAttempted(true);
+      setErrorFocusVersion((current) => current + 1);
     } finally {
       submitLock.current = false;
       setSubmitting(false);
@@ -310,10 +323,10 @@ export function ProductApplicationForm() {
           <span style={{ fontSize: 13.5, color: tokens.textSecondary }}>About 6 minutes. You can review everything before submitting.</span>
         </div>
 
-        {requestError ? <div style={{ marginTop: 20 }}><Callout variant="error" role="alert" title={requestError.code === 'CV_STORAGE_UNAVAILABLE' ? 'CV upload failed' : 'Application could not be submitted'}>{requestError.message}</Callout></div> : null}
-        {duplicateMessage ? <div style={{ marginTop: 20 }}><Callout variant="error" role="alert" title="You already applied to this job">{duplicateMessage}</Callout></div> : null}
+        {requestError ? <div ref={requestErrorRef} tabIndex={-1} style={{ marginTop: 20, outline: 'none' }}><Callout variant="error" role="alert" title={requestError.code === 'CV_STORAGE_UNAVAILABLE' ? 'CV upload failed' : 'Application could not be submitted'}>{requestError.message}</Callout></div> : null}
+        {duplicateMessage ? <div ref={duplicateErrorRef} tabIndex={-1} style={{ marginTop: 20, outline: 'none' }}><Callout variant="error" role="alert" title="You already applied to this job">{duplicateMessage}</Callout></div> : null}
         {attempted && summaryMessages.length > 0 ? (
-          <div ref={errorSummaryRef} tabIndex={-1} style={{ outline: 'none', marginTop: 20 }}>
+          <div id="application-error-summary" ref={errorSummaryRef} tabIndex={-1} style={{ outline: 'none', marginTop: 20 }}>
             <Callout variant="error" role="alert" title={`Fix ${summaryMessages.length} ${summaryMessages.length === 1 ? 'field' : 'fields'} before submitting`}>
               <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
                 {summaryMessages.map((message, index) => <li key={`${message}-${index}`}>{message}</li>)}

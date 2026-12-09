@@ -34,7 +34,7 @@ async function check(name, fn) {
     await fn();
     record(name, true);
   } catch (error) {
-    record(name, false, String(error).split('\n')[0].slice(0, 220));
+    record(name, false, String(error?.stack ?? error).split('\n').slice(0, 3).join(' ').slice(0, 320));
   }
 }
 
@@ -663,6 +663,19 @@ try {
     assert(new URL(page.url()).pathname === productApplicationPath, 'invalid contact details must not submit');
   });
 
+  await check('product application: validation summary focuses once and never steals focus while typing', async () => {
+    await open(productApplicationPath);
+    await page.getByRole('button', { name: 'Submit application' }).click();
+    const summary = page.locator('#application-error-summary');
+    await summary.waitFor();
+    assert(await page.evaluate(() => document.activeElement?.id) === 'application-error-summary', 'failed submit should focus the error summary once');
+    const fullName = page.locator('#application-full-name');
+    await fullName.click();
+    await page.keyboard.type('Taylor Example', { delay: 20 });
+    assert(await fullName.inputValue() === 'Taylor Example', 'typing should remain in the Full name field as error count changes');
+    assert(await page.evaluate(() => document.activeElement?.id) === 'application-full-name', 'error count changes must not steal focus from the active field');
+  });
+
   await check('product application: file type, multiple-file and exact 5,000,000-byte boundary', async () => {
     await open(productApplicationPath);
     await fillProductApplication(page);
@@ -709,6 +722,7 @@ try {
     await page.getByText('Server CV error.').first().waitFor();
     await page.getByText('Server error for question two.').first().waitFor();
     await page.getByText('internalField: Unmapped backend error.').waitFor();
+    assert(await page.evaluate(() => document.activeElement?.id) === 'application-error-summary', 'an API validation response should focus its summary once');
     assert(await page.locator('#application-full-name').inputValue() === 'Candidate Example', 'server errors must preserve contact values');
     assert(await page.locator('#application-email').inputValue() === 'candidate.apply@example.com', 'server errors must preserve email');
     assert(await page.locator('#application-answer-Q-FE-2').inputValue() === 'Synthetic answer 2 for this application.', 'question error must map to its actual question ID');
@@ -837,6 +851,8 @@ try {
       await apiPage.getByRole('heading', { name: 'Synthetic QA Role' }).waitFor();
       assert(await apiPage.locator('#application-answer-sq_optional').count() === 1, 'real public response optional question was not rendered');
       assert(await apiPage.locator('#application-answer-sq_required').count() === 1, 'real public response required question was not rendered');
+      const descriptionLink = apiPage.getByRole('link', { name: 'Read the full job description' });
+      assert(new URL(await descriptionLink.getAttribute('href'), apiBaseUrl).pathname === '/public/jobs/qa-role', 'form description link must return to the same actual route slug');
       await fillProductApplication(apiPage);
       await apiPage.locator('#application-answer-sq_optional').fill('');
       await apiPage.locator('#application-answer-sq_required').fill('Synthetic required answer.');
@@ -873,11 +889,19 @@ try {
       await apiPage.getByText('You already applied to this job').waitFor();
       assert(new URL(apiPage.url()).pathname.endsWith('/apply'), 'duplicate response must not show confirmation');
 
+      postResult = { status: 200, body: { applicationId: 'not-created', referenceCode: 'MUST-NOT-BE-RECEIPTED', emailDeliveryStatus: 'Queued' } };
+      await apiPage.locator('#application-email').fill('candidate.unexpected-status@example.com');
+      await apiPage.getByRole('button', { name: 'Submit application' }).click();
+      await apiPage.getByText('expected HTTP 201', { exact: false }).waitFor();
+      assert(new URL(apiPage.url()).pathname.endsWith('/apply'), 'non-201 response must keep the form available');
+      assert(await apiPage.getByText('MUST-NOT-BE-RECEIPTED', { exact: true }).count() === 0, 'HTTP 200 must never render a successful receipt');
+      assert(await apiPage.locator('#application-full-name').inputValue() === 'Candidate Example', 'unexpected status should preserve entered form values');
+
       postResult = { status: 0, body: {} };
       await apiPage.locator('#application-email').fill('candidate.network@example.com');
       await apiPage.getByRole('button', { name: 'Submit application' }).click();
       await apiPage.getByText('We have not retried it automatically.').waitFor();
-      assert(postCalls === 4, 'an ambiguous network failure must not trigger an automatic retry');
+      assert(postCalls === 5, 'an ambiguous network failure must not trigger an automatic retry');
     } finally {
       await apiContext.close();
       apiServer.kill();

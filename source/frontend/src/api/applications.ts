@@ -30,7 +30,7 @@ export const applicationsApi = {
     // apiRequest leaves Content-Type unset for FormData so the browser supplies its boundary.
     return apiRequest<ApplicationSubmissionResponse>(
       `/public/jobs/${encodeURIComponent(slug)}/applications`,
-      { method: 'POST', body },
+      { method: 'POST', body, expectedStatus: 201 },
     );
   },
 };

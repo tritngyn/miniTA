@@ -6,6 +6,7 @@ export interface ApiRequestOptions {
   body?: unknown | FormData;
   csrfToken?: string;
   signal?: AbortSignal;
+  expectedStatus?: number;
 }
 
 export class ApiError extends Error {
@@ -70,6 +71,13 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   } catch (error) {
     if (options.signal?.aborted) throw error;
     throw new ApiError(0, { code: 'NETWORK_ERROR', message: 'The API could not be reached. Check your connection and try again.' });
+  }
+
+  if (response.ok && options.expectedStatus !== undefined && response.status !== options.expectedStatus) {
+    throw new ApiError(502, {
+      code: 'UNEXPECTED_STATUS',
+      message: `The API returned HTTP ${response.status}; expected HTTP ${options.expectedStatus}.`,
+    });
   }
 
   const responseText = await response.text();
