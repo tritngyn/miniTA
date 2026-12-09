@@ -7,7 +7,6 @@ import type { PublicJobResponse } from '../../api/types';
 import { CandidateShell } from '../../components/AppShell';
 import { Callout } from '../../components/Callout';
 import { tokens } from '../../theme';
-import { ApplicationForm } from './ApplicationForm';
 
 function requestMessage(error: unknown) {
   return error instanceof Error ? error.message : 'The job could not be loaded. Try again.';
@@ -92,16 +91,16 @@ export function ProductPublicJob() {
           {closed ? (
             <Button variant="contained" disabled>Applications closed</Button>
           ) : (
-            <Button variant="contained" component={RouterLink} to={`/public/jobs/${encodeURIComponent(job.slug)}/apply`}>Apply for this job</Button>
+            <Button variant="contained" disabled>Applications unavailable</Button>
           )}
-          <span style={{ fontSize: 13, color: tokens.textSecondary }}>{closed ? 'This role is no longer accepting applications.' : 'Continue to the application form.'}</span>
+          <span style={{ fontSize: 13, color: tokens.textSecondary }}>{closed ? 'This role is no longer accepting applications.' : 'Application submission is not available yet.'}</span>
         </div>
       </article>
     </CandidateShell>
   );
 }
 
-/** Gate direct application URLs using the same public API; closed or unavailable jobs never render the form. */
+/** Gate direct application URLs; the product application form is delivered separately in PR-16. */
 export function ProductPublicApplication() {
   const { slug } = useParams<{ slug: string }>();
   const [job, setJob] = useState<PublicJobResponse | null>(null);
@@ -137,6 +136,12 @@ export function ProductPublicApplication() {
     );
   }
 
-  // SCR-12 remains the existing prototype application screen; this milestone only gates its route.
-  return <ApplicationForm />;
+  return (
+    <CandidateShell breadcrumb="Application">
+      <Callout variant="info" role="status" title="Application submission is not available yet">
+        This job is published, but online application submission will be available in a later release.
+      </Callout>
+      <p style={{ marginTop: 20 }}><RouterLink to={`/public/jobs/${encodeURIComponent(job.slug)}`}>Return to job description</RouterLink></p>
+    </CandidateShell>
+  );
 }

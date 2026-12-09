@@ -112,7 +112,7 @@ export function HomePage() {
                   Candidates apply through a shared job link and check their application status through a
                   time-limited email link.
                 </p>
-                <RouterLink className="home-inline-link" to="/screens/SCR-22?job=software-engineer-frontend">
+                <RouterLink className="home-inline-link" to="/public/jobs/backend-engineer-2026">
                   View sample job
                 </RouterLink>
               </div>
@@ -122,7 +122,7 @@ export function HomePage() {
                     src="/homepage/home-public-job.png"
                     width={860}
                     height={680}
-                    alt="Public job page for the sample Software Engineer (Frontend) role with its description and an Apply button."
+                    alt="Public job page for the seeded Backend Engineer role with its description and application status."
                     loading="lazy"
                     decoding="async"
                   />

@@ -52,7 +52,7 @@ export const jobs: Job[] = [
       'Comfortable owning production incidents',
     ],
     status: 'Published',
-    publicPath: '/jobs/software-engineer-backend',
+    publicPath: '/jobs/backend-engineer-2026',
     updatedAt: '2025-11-17',
     hiringManagers: ['Marco Silva'],
   },

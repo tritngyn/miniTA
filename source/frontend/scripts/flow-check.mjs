@@ -659,15 +659,21 @@ try {
   });
 
   await check('candidate product routes open directly without staff authentication', async () => {
-    await open('/public/jobs/software-engineer-frontend');
+    await open('/public/jobs/backend-engineer-2026');
     await page.getByText('Job description', { exact: true }).waitFor();
-    await page.getByRole('heading', { name: 'Software Engineer (Frontend)' }).waitFor();
+    await page.getByRole('heading', { name: 'Software Engineer (Backend)' }).waitFor();
     const publicText = await page.locator('body').innerText();
     assert(!publicText.includes('Marco Silva') && !publicText.includes('Approved'), 'public job must not expose staff assignments or rubric details');
-    assert(new URL(page.url()).pathname === '/public/jobs/software-engineer-frontend', 'public job route should remain open');
-    await open('/public/jobs/software-engineer-frontend/apply');
-    await page.getByRole('button', { name: 'Submit application' }).waitFor();
-    assert(new URL(page.url()).pathname === '/public/jobs/software-engineer-frontend/apply', 'published application route should remain open');
+    assert(new URL(page.url()).pathname === '/public/jobs/backend-engineer-2026', 'seeded public job route should open directly');
+    const applyButton = page.getByRole('button', { name: 'Applications unavailable' });
+    assert(await applyButton.isDisabled(), 'product Apply action must be unavailable until PR-16');
+    assert(await page.getByRole('link', { name: /Apply/i }).count() === 0, 'product job page must not link into the prototype application form');
+    await open('/public/jobs/backend-engineer-2026/apply');
+    await page.getByText('Application submission is not available yet', { exact: true }).waitFor();
+    assert(await page.getByRole('button', { name: 'Submit application' }).count() === 0, 'direct product /apply route must not render the demo form or success path');
+    assert(new URL(page.url()).pathname === '/public/jobs/backend-engineer-2026/apply', 'direct apply URL should show the unavailable state');
+    await open('/public/jobs/software-engineer-frontend');
+    await page.getByRole('heading', { name: 'Software Engineer (Frontend)' }).waitFor();
     await open('/public/jobs/product-designer');
     await page.getByText('This job link is unavailable').waitFor();
     await open('/public/jobs/not-a-real-job');
@@ -1060,7 +1066,8 @@ try {
     await page.waitForURL('**/login');
     await open('/');
     await page.getByRole('link', { name: 'View sample job' }).click();
-    await page.waitForURL('**/public/jobs/software-engineer-frontend');
+    await page.waitForURL('**/public/jobs/backend-engineer-2026');
+    await page.getByRole('heading', { name: 'Software Engineer (Backend)' }).waitFor();
     await open('/');
     await page.getByRole('link', { name: 'See how it works' }).click();
     assert(await page.evaluate(() => location.hash === '#how-it-works'), 'anchor did not update the hash');
