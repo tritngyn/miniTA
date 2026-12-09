@@ -4,6 +4,8 @@ Run against an isolated migrated PostgreSQL test database only.
 TC-03/04/18 partial coverage; CV privacy NFR-06.
 Completed/Failed matching and status mutations need separate integration tests.
 """
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from types import SimpleNamespace
@@ -12,13 +14,14 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 from decimal import Decimal
 from app.applications.models import (
     Application,
     ApplicationWorkItem,
     MatchResult,
     CriterionMatch,
+    StatusChange,
 )
 from app.applications.staff_schemas import ApplicantSummaryOut
 from app.auth.models import StaffSession
@@ -105,6 +108,11 @@ def review_data(tmp_path, monkeypatch):
                               hm2_email=hm2_email)
     finally:
         with SessionLocal.begin() as db:
+            db.execute(
+                delete(StatusChange).where(
+                    StatusChange.application_id.in_(app_ids)
+                )
+            )
             db.execute(delete(Application).where(Application.id.in_(app_ids)))
             # Assignment history belongs to the fixture's test jobs; delete its rows first
             # if a migration defines a restrictive job foreign key.
@@ -628,3 +636,633 @@ def test_matching_evidence_denied_after_reassignment(
 
         assert after.status_code == 200
         assert after.json()["evidence"] == before.json()["evidence"]
+
+
+@pytest.mark.parametrize(
+    "current_status,target_status",
+    [
+        ("Applied", "Under Review"),
+        ("Under Review", "Shortlisted"),
+        ("Shortlisted", "Hired"),
+        ("Applied", "Rejected"),
+        ("Under Review", "Rejected"),
+        ("Shortlisted", "Rejected"),
+    ],
+)
+def test_valid_status_transition_persists_history(
+    client,
+    review_data,
+    current_status,
+    target_status,
+):
+    app_id = review_data.app_ids[0]
+
+    with SessionLocal.begin() as db:
+        application = db.get(Application, app_id)
+        application.status = current_status
+
+        recruiter_id = db.scalar(
+            select(StaffUser.id).where(
+                StaffUser.email == "recruiter@minita.local"
+            )
+        )
+
+    headers = login(client, "recruiter@minita.local")
+
+    before = datetime.now(timezone.utc)
+
+    res = client.patch(
+        f"{BASE}/{app_id}/status",
+        headers=headers,
+        json={
+            "expectedStatus": current_status,
+            "status": target_status,
+            "confirmed": True,
+        },
+    )
+
+    after = datetime.now(timezone.utc)
+
+    assert res.status_code == 200, res.text
+    assert res.json() == {
+        "id": app_id,
+        "status": target_status,
+    }
+
+    with SessionLocal() as db:
+        application = db.get(Application, app_id)
+
+        assert application.status == target_status
+
+        history = db.scalars(
+            select(StatusChange).where(
+                StatusChange.application_id == app_id
+            )
+        ).all()
+
+        assert len(history) == 1
+
+        event = history[0]
+
+        assert event.from_status == current_status
+        assert event.to_status == target_status
+        assert event.changed_by == recruiter_id
+        assert event.changed_at is not None
+        assert before <= event.changed_at <= after
+
+    detail = client.get(f"{BASE}/{app_id}")
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["status"] == target_status
+
+
+@pytest.mark.parametrize(
+    "current_status,target_status",
+    [
+        ("Applied", "Shortlisted"),
+        ("Applied", "Hired"),
+        ("Applied", "Applied"),
+        ("Under Review", "Applied"),
+        ("Under Review", "Hired"),
+        ("Under Review", "Under Review"),
+        ("Shortlisted", "Applied"),
+        ("Shortlisted", "Under Review"),
+        ("Shortlisted", "Shortlisted"),
+        ("Hired", "Applied"),
+        ("Hired", "Under Review"),
+        ("Hired", "Shortlisted"),
+        ("Hired", "Hired"),
+        ("Hired", "Rejected"),
+        ("Rejected", "Applied"),
+        ("Rejected", "Under Review"),
+        ("Rejected", "Shortlisted"),
+        ("Rejected", "Hired"),
+        ("Rejected", "Rejected"),
+    ],
+)
+def test_invalid_status_transition_preserves_data(
+    client,
+    review_data,
+    current_status,
+    target_status,
+):
+    app_id = review_data.app_ids[0]
+
+    with SessionLocal.begin() as db:
+        db.get(Application, app_id).status = current_status
+
+    headers = login(client, "recruiter@minita.local")
+
+    res = client.patch(
+        f"{BASE}/{app_id}/status",
+        headers=headers,
+        json={
+            "expectedStatus": current_status,
+            "status": target_status,
+            "confirmed": True,
+        },
+    )
+
+    assert_error(res, 409, "CONFLICT")
+
+    with SessionLocal() as db:
+        application = db.get(Application, app_id)
+
+        assert application.status == current_status
+
+        history = db.scalars(
+            select(StatusChange).where(
+                StatusChange.application_id == app_id
+            )
+        ).all()
+
+        assert history == []
+
+
+@pytest.mark.parametrize(
+    "scenario,expected_code,error_code",
+    [
+        ("anonymous", 401, "UNAUTHORIZED"),
+        ("expired_session", 401, "SESSION_EXPIRED"),
+        ("hiring_manager", 403, "FORBIDDEN"),
+        ("missing_csrf", 403, "CSRF_INVALID"),
+        ("invalid_csrf", 403, "CSRF_INVALID"),
+    ],
+)
+def test_status_update_access_denied(
+    client,
+    review_data,
+    scenario,
+    expected_code,
+    error_code,
+):
+    app_id = review_data.app_ids[1]
+    headers = {}
+
+    if scenario == "hiring_manager":
+        headers = login(
+            client,
+            "hm.backend@minita.local",
+        )
+
+    elif scenario != "anonymous":
+        headers = login(
+            client,
+            "recruiter@minita.local",
+        )
+
+        if scenario == "missing_csrf":
+            headers = {}
+
+        elif scenario == "invalid_csrf":
+            headers = {
+                "X-CSRF-Token": "invalid-token"
+            }
+
+        elif scenario == "expired_session":
+            token = client.cookies.get("minita_session")
+
+            with SessionLocal.begin() as db:
+                session = db.scalar(
+                    select(StaffSession).where(
+                        StaffSession.token_hash == hash_token(token)
+                    )
+                )
+
+                session.expires_at = (
+                    datetime.now(timezone.utc)
+                    - timedelta(minutes=1)
+                )
+
+    res = client.patch(
+        f"{BASE}/{app_id}/status",
+        headers=headers,
+        json={
+            "expectedStatus": "Shortlisted",
+            "status": "Hired",
+            "confirmed": True,
+        },
+    )
+
+    assert_error(
+        res,
+        expected_code,
+        error_code,
+    )
+
+    with SessionLocal() as db:
+        application = db.get(Application, app_id)
+
+        assert application.status == "Shortlisted"
+
+        history = db.scalars(
+            select(StatusChange).where(
+                StatusChange.application_id == app_id
+            )
+        ).all()
+
+        assert history == []
+
+
+@pytest.mark.parametrize(
+    "payload,expected_code,error_code",
+    [
+        (
+            {
+                "expectedStatus": "Applied",
+                "status": "Under Review",
+                "confirmed": False,
+            },
+            422,
+            "CONFIRMATION_REQUIRED",
+        ),
+        (
+            {
+                "expectedStatus": "Under Review",
+                "status": "Shortlisted",
+                "confirmed": True,
+            },
+            409,
+            "CONFLICT",
+        ),
+    ],
+)
+def test_status_update_confirmation_and_stale(
+    client,
+    review_data,
+    payload,
+    expected_code,
+    error_code,
+):
+    app_id = review_data.app_ids[0]
+
+    headers = login(
+        client,
+        "recruiter@minita.local",
+    )
+
+    res = client.patch(
+        f"{BASE}/{app_id}/status",
+        headers=headers,
+        json=payload,
+    )
+
+    assert_error(
+        res,
+        expected_code,
+        error_code,
+    )
+
+    with SessionLocal() as db:
+        application = db.get(Application, app_id)
+
+        assert application.status == "Applied"
+
+        history = db.scalars(
+            select(StatusChange).where(
+                StatusChange.application_id == app_id
+            )
+        ).all()
+
+        assert history == []
+
+
+@pytest.mark.parametrize("job_status", ["Published", "Closed"])
+def test_status_update_job_lifecycle(
+    client,
+    review_data,
+    job_status,
+):
+    app_id = review_data.app_ids[0]
+
+    if job_status == "Closed":
+        with SessionLocal.begin() as db:
+            job = db.get(Job, review_data.job_a)
+            job.status = "Closed"
+            job.closed_at = datetime.now(timezone.utc)
+
+    headers = login(client, "recruiter@minita.local")
+
+    path = f"{BASE}/{app_id}"
+
+    transitions = [
+        ("Applied", ["Under Review", "Rejected"]),
+        ("Under Review", ["Shortlisted", "Rejected"]),
+        ("Shortlisted", ["Hired", "Rejected"]),
+        ("Hired", []),
+    ]
+
+    for index, (current_status, allowed) in enumerate(transitions):
+        detail = client.get(path)
+
+        assert detail.status_code == 200, detail.text
+
+        body = detail.json()
+
+        assert body["jobStatus"] == job_status
+        assert body["status"] == current_status
+
+        permissions = body["permissions"]
+
+        assert permissions["canUpdateStatus"] is bool(allowed)
+        assert permissions["allowedTransitions"] == allowed
+
+        if index < len(transitions) - 1:
+            target_status = transitions[index + 1][0]
+
+            res = client.patch(
+                path + "/status",
+                headers=headers,
+                json={
+                    "expectedStatus": current_status,
+                    "status": target_status,
+                    "confirmed": True,
+                },
+            )
+
+            assert res.status_code == 200, res.text
+
+    with SessionLocal() as db:
+        application = db.get(Application, app_id)
+        job = db.get(Job, review_data.job_a)
+
+        assert application.status == "Hired"
+        assert job.status == job_status
+
+        history = db.scalars(
+            select(StatusChange)
+            .where(StatusChange.application_id == app_id)
+            .order_by(StatusChange.changed_at)
+        ).all()
+
+        assert [
+            (event.from_status, event.to_status)
+            for event in history
+        ] == [
+            ("Applied", "Under Review"),
+            ("Under Review", "Shortlisted"),
+            ("Shortlisted", "Hired"),
+        ]
+
+
+@pytest.mark.parametrize("role", ["recruiter", "hm"])
+def test_allowed_transitions_by_role(
+    client,
+    review_data,
+    role,
+):
+    app_id = review_data.app_ids[1]
+
+    login(
+        client,
+        "recruiter@minita.local"
+        if role == "recruiter"
+        else "hm.backend@minita.local",
+    )
+
+    res = client.get(f"{BASE}/{app_id}")
+
+    assert res.status_code == 200, res.text
+
+    permissions = res.json()["permissions"]
+
+    assert permissions["canUpdateStatus"] is (role == "recruiter")
+
+    assert permissions["allowedTransitions"] == (
+        ["Hired", "Rejected"]
+        if role == "recruiter"
+        else []
+    )
+
+
+@pytest.mark.parametrize("target_status", ["Hired", "Rejected"])
+def test_hm_access_revoked_after_status_update(
+    client,
+    review_data,
+    target_status,
+):
+    d = review_data
+    app_id = d.app_ids[1]
+    path = f"{BASE}/{app_id}"
+
+    with TestClient(app) as hm_client:
+        login(
+            hm_client,
+            "hm.backend@minita.local",
+        )
+
+        headers = login(
+            client,
+            "recruiter@minita.local",
+        )
+
+        # Hiring Manager can access the Shortlisted application.
+        assert hm_client.get(path).status_code == 200
+        assert hm_client.get(path + "/cv").status_code == 200
+
+        before = inbox(
+            hm_client,
+            jobId=d.job_a,
+        )
+
+        assert app_id in ids(before)
+        assert before["total"] == 2
+
+        # Recruiter moves the application out of Shortlisted.
+        res = client.patch(
+            path + "/status",
+            headers=headers,
+            json={
+                "expectedStatus": "Shortlisted",
+                "status": target_status,
+                "confirmed": True,
+            },
+        )
+
+        assert res.status_code == 200, res.text
+
+        # Existing Hiring Manager session loses access immediately.
+        assert_error(
+            hm_client.get(path),
+            403,
+            "FORBIDDEN",
+        )
+
+        assert_error(
+            hm_client.get(path + "/cv"),
+            403,
+            "FORBIDDEN",
+        )
+
+        assert_error(
+            hm_client.get(path + "/cv?download=true"),
+            403,
+            "FORBIDDEN",
+        )
+
+        after = inbox(
+            hm_client,
+            jobId=d.job_a,
+        )
+
+        assert app_id not in ids(after)
+        assert after["total"] == 1
+
+        # Recruiter retains access.
+        detail = client.get(path)
+
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["status"] == target_status
+        assert client.get(path + "/cv").status_code == 200
+
+        permissions = detail.json()["permissions"]
+
+        assert permissions["canUpdateStatus"] is False
+        assert permissions["allowedTransitions"] == []
+
+
+def test_concurrent_status_updates_create_one_history(
+    review_data,
+):
+    app_id = review_data.app_ids[0]
+    path = f"{BASE}/{app_id}/status"
+
+    barrier = Barrier(2)
+
+    def send_update(target_status):
+        with TestClient(app) as local_client:
+            headers = login(
+                local_client,
+                "recruiter@minita.local",
+            )
+
+            barrier.wait(timeout=10)
+
+            response = local_client.patch(
+                path,
+                headers=headers,
+                json={
+                    "expectedStatus": "Applied",
+                    "status": target_status,
+                    "confirmed": True,
+                },
+            )
+
+            return response
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(
+            send_update,
+            "Under Review",
+        )
+
+        second = executor.submit(
+            send_update,
+            "Rejected",
+        )
+
+        responses = [
+            first.result(timeout=20),
+            second.result(timeout=20),
+        ]
+
+    assert sorted(
+        response.status_code for response in responses
+    ) == [200, 409]
+
+    success = next(
+        response
+        for response in responses
+        if response.status_code == 200
+    )
+
+    conflict = next(
+        response
+        for response in responses
+        if response.status_code == 409
+    )
+
+    assert_error(conflict, 409, "CONFLICT")
+
+    final_status = success.json()["status"]
+
+    assert final_status in ("Under Review", "Rejected")
+
+    with SessionLocal() as db:
+        application = db.get(Application, app_id)
+
+        assert application.status == final_status
+
+        history = db.scalars(
+            select(StatusChange).where(
+                StatusChange.application_id == app_id
+            )
+        ).all()
+
+        assert len(history) == 1
+        assert history[0].from_status == "Applied"
+        assert history[0].to_status == final_status
+
+
+def test_status_update_atomic_rollback(
+    review_data,
+):
+    app_id = review_data.app_ids[0]
+    failure_triggered = []
+
+    def fail_history_insert(mapper, connection, target):
+        if target.application_id == app_id:
+            failure_triggered.append(True)
+            raise RuntimeError(
+                "Simulated status history insert failure"
+            )
+
+    with TestClient(
+        app,
+        raise_server_exceptions=False,
+    ) as local_client:
+
+        headers = login(
+            local_client,
+            "recruiter@minita.local",
+        )
+
+        event.listen(
+            StatusChange,
+            "before_insert",
+            fail_history_insert,
+        )
+
+        try:
+            res = local_client.patch(
+                f"{BASE}/{app_id}/status",
+                headers=headers,
+                json={
+                    "expectedStatus": "Applied",
+                    "status": "Under Review",
+                    "confirmed": True,
+                },
+            )
+
+            assert res.status_code == 500, res.text
+            assert failure_triggered == [True]
+
+        finally:
+            event.remove(
+                StatusChange,
+                "before_insert",
+                fail_history_insert,
+            )
+
+    with SessionLocal() as db:
+        application = db.get(Application, app_id)
+
+        assert application.status == "Applied"
+
+        history = db.scalars(
+            select(StatusChange).where(
+                StatusChange.application_id == app_id
+            )
+        ).all()
+
+        assert history == []

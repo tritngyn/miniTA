@@ -1,8 +1,8 @@
-# miniTA PA5 — Applicant Review API Contract v2
+# miniTA PA5 — Applicant Review API Contract v3
 
-**Status:** Integration draft v2 — matching field names and state semantics aligned with Triết’s handoff; remaining application API proposals and implementation are not yet verified.  
+**Status:** Backend implementation verified locally on PostgreSQL; frontend integration and Candidate Tracking smoke testing remain pending. Full backend regression: 101 passed on 9 December 2026.
 **Backend:** Phùng Gia Mẫn · **Frontend coordination:** Tống Vân Anh  
-**Basis:** PA4-miniTA(5), TC-01–05, TC-13, TC-16–18, TC-20; backend and frontend source at main 0e16c1d as supplied. The recovered historical contract output is incomplete. Endpoint naming and non-matching technical conventions below remain proposals, not existing APIs. Matching contract source: Triết’s handoff supplied by Mẫn on 7 December 2026.
+**Basis:** PA4 test cases TC-01–05, TC-13, TC-16–18 and TC-20; approved decisions O-1, O-5, Q-A1, Q-A4 and CL-01; backend implementation on feature/gman-applicant-review.
 
 ## 1. Conventions
 
@@ -20,16 +20,16 @@
 | GET | /api/applications | Recruiter / scoped HM | M2 |
 | GET | /api/applications/{applicationId} | Recruiter / scoped HM | M2 |
 | GET | /api/applications/{applicationId}/cv | Recruiter / scoped HM | M3 |
-| PATCH | /api/applications/{applicationId}/status | Recruiter only | M3; transition policy pending |
+| PATCH | /api/applications/{applicationId}/status | Recruiter only | M3; implemented and locally tested |
 
 ## 3. Authorization
 
 - Recruiter: read all applications in current workspace (current schema is single-workspace).
 - HiringManager: application must belong to a currently assigned job AND currently be Shortlisted. Apply the condition in database queries before search, ordering, pagination and counts. Recheck on every detail/CV request; no stale assignment from session or client. Unknown staff roles denied.
 - Existing applications of Closed jobs remain readable within the same scope. No automatic change in application status.
-- Anonymous and candidate tracking tokens cannot authenticate staff APIs. Candidate own-PDF access under O-5 is pending and not implemented by this contract.
+- Anonymous and candidate tracking tokens cannot authenticate staff APIs. Under O-5, Candidate Tracking exposes submitted information and official status only. Original CV access is restricted to authorized staff.
 - HM cannot read or write internal notes or change official status. Notes and scorecards have separate owner contracts; this base detail response does not return them for either role.
-- HM search/filter/sort is Draft under O-1. Proposed shared list interface can support the same controls strictly within the permitted scope, subject to team confirmation. Do not claim O-1 is approved.
+- Under approved O-1, HM search, filtering, sorting, counts and pagination operate strictly within assigned Shortlisted applications.
 
 ## 4. Applicant Inbox
 
@@ -44,7 +44,7 @@
 | page | integer >=1 | 1 | 1-based page |
 | pageSize | integer 1–100 | 20 | Page capacity |
 
-All supplied filters combine with AND; the name/email search itself is OR. Pagination is a proposed technical convention, not a new business requirement. Invalid enum or pagination values: 422. Out-of-scope filters return no matching rows, not cross-scope data. Use application ID as deterministic tie-breaker; score sort places nonnumeric scores last, then newest, then ID. Score sort depends on the matching-result module and must not be implemented by sorting fake scores. Until integration, keep the UI score-sort control disabled or handle an explicit unsupported/unavailable response agreed with the matching owner.
+All supplied filters combine with AND; the name/email search itself is OR. Pagination is an implemented technical convention, not a new business requirement. Invalid enum or pagination values: 422. Out-of-scope filters return no matching rows, not cross-scope data. Use application ID as deterministic tie-breaker; score sort places nonnumeric scores last, then newest, then ID. Score sorting is integrated with persisted matching results. Completed scores, including zero, are sorted numerically; Pending and Failed results have null scores and appear last.
 
 200 example (fictional):
 
@@ -108,12 +108,13 @@ Empty response uses `items: []`, `total: 0`, requested page and pageSize. `total
     "canReadNotes": false,
     "canAddNote": false,
     "canSubmitScorecard": true,
-    "canUpdateStatus": false
+    "canUpdateStatus": false,
+    "allowedTransitions": []
   }
 }
 ```
 
-Example is a scoped HM on a Published job. `permissions` expresses business permissions, not proof that the corresponding feature has been implemented; the UI must also respect integration availability. Recruiter note/status controls are separate from base read operations. For Closed jobs, status mutation remains pending Q-A4; keep it unavailable pending a team decision. Do not treat permission flags as security checks: backend independently validates every endpoint.
+Example is a scoped HM on a Published job. `permissions` expresses business permissions, not proof that the corresponding feature has been implemented; the UI must also respect integration availability. Recruiter note/status controls are separate from base read operations. Under approved Q-A4, Recruiters may update existing applications of Published and Closed jobs. canUpdateStatus is true only when at least one valid transition exists. allowedTransitions contains valid targets for authorized Recruiters and is empty for HM and terminal applications. Do not treat permission flags as security checks: backend independently validates every endpoint.
 
 `submittedAt` maps from `Application.created_at`; `status` maps from `Application.status`. `answers` uses stored snapshots (`questionId`, `prompt`, `answer`). CV metadata maps from `cv_filename`/`cv_size`; generated URL is a protected endpoint, never a public storage path.
 
@@ -122,9 +123,12 @@ Example is a scoped HM on a Published job. `permissions` expresses business perm
 - List returns `matchState: Pending | Completed | Failed` and `matchScore: number | null`.
 - Completed has a real score in [0,100], including 0. Pending and Failed return null; display N/A in the score field, with the separate state label distinguishing Pending from Failed.
 - Detail additionally returns `rubricId`, `calculatedAt`, and `evidence[]` ordered by the application's own rubric criterion order. Each completed criterion entry contains `criterionId`, `criterionLabel`, `criterionType`, `weightPercent`, `outcome` (Matched or Missing), `evidenceExcerpt`, and `evidenceNotFound`. Pending and Failed return `evidence: []`. No invented scores or supporting excerpts.
-- PA3 storage design uses `match_results` for the current result per application and `criterion_matches` for evidence per criterion. The existing submission path enqueues Matching work. The actual matching ORM models, columns, migration, and state mapping still need integration with Triết's implementation; this handoff is not proof those tables already exist.
-- Technical conventions proposed for frontend coordination (not explicitly typed in Triết's handoff): `rubricId` is the application's non-null rubric ID; `calculatedAt` is an ISO 8601 timestamp or null (null for Pending; Failed timestamp semantics need agreement); `criterionType` follows the existing rubric enum `required_skill | preferred_skill | experience`; `weightPercent` is numeric; `evidenceExcerpt` is string or null; `evidenceNotFound` is boolean. For Missing, excerpt is null and marker true; for Matched, excerpt contains supporting CV text and marker false. Confirm these types/nullability with Triết before integration.
-- A queued Matching work item can establish Pending. Do not infer Failed from missing result storage, or fabricate Completed data. Agree handling of missing work item/result and internal errors before exposing the integrated endpoint; never introduce a fourth public state or silently treat unknown as Completed.
+- Matching storage is integrated using `match_results` and `criterion_matches` from migration `0006_match_results`.
+- `rubricId` is the non-null application rubric ID. `calculatedAt` is null for Pending and populated for persisted Completed or Failed results.
+- `criterionType` follows `required_skill | preferred_skill | experience`. `weightPercent` is numeric, `evidenceExcerpt` is string or null, and `evidenceNotFound` is boolean.
+- Missing result storage maps to Pending. Unknown persisted matching states return HTTP 503 with `MATCHING_UNAVAILABLE`.
+- Result projection and score ordering are locally tested using seeded matching results; this does not verify the complete extraction and matching worker.
+
 - Matching does not change official application status or status history. Score sorting uses actual completed scores, including 0, with nulls last.
 
 Completed evidence example (fictional criterion, not an actual matching result):
@@ -195,6 +199,7 @@ export interface ApplicantDetail extends ApplicantSummary {
     canAddNote: boolean;
     canSubmitScorecard: boolean;
     canUpdateStatus: boolean;
+    allowedTransitions: ApplicationStatus[];
   };
 }
 ```
@@ -207,13 +212,82 @@ export interface ApplicantDetail extends ApplicantSummary {
 - Frontend uses same-origin URL or dedicated fetch with credentials `same-origin` and `Accept: application/pdf`. Check response status before reading `blob()`. Handle JSON error envelope on non-2xx; revoke object URLs when finished. Do not use current `apiRequest<T>()` to parse a successful PDF as JSON. No CSRF header needed for GET.
 - Missing application/file: 404. Authenticated out-of-scope: 403; missing/expired session: 401. No PDF bytes on denial.
 
-## 7. Official status update — deferred contract
+## 7. Official status update
 
 `PATCH /api/applications/{applicationId}/status`
 
-Proposed body: `{ "expectedStatus": "Applied", "status": "Under Review", "confirmed": true }`.
+### Request
 
-Frontend submits only after explicit user confirmation; cancel does not send a mutation. Backend requires Recruiter, staff cookie and CSRF. Proposed `expectedStatus` protects against stale updates (409). Record the update and its history together in one DB transaction, with old/new status, authenticated actor and timestamp. Proposed response: `{ "id": "app_demo_001", "status": "Under Review" }`. Reload list/detail after success. No note/scorecard creation as a side effect under the TC-20 working design. Q-A1 transition policy, Q-A4 Closed-job mutations and CL-01 status/scorecard independence remain pending; agree rules and history schema before implementing. Do not ship status mutation as final on this draft alone.
+```json
+{
+  "expectedStatus": "Applied",
+  "status": "Under Review",
+  "confirmed": true
+}
+```
+
+Requires a valid Recruiter session and `X-CSRF-Token`.
+All three fields are required. `confirmed` must be a JSON boolean.
+Unknown fields and invalid status values return HTTP 422.
+
+### Successful response — HTTP 200
+
+```json
+{
+  "id": "app_demo_001",
+  "status": "Under Review"
+}
+```
+
+### Approved transition policy — Q-A1
+
+| Current status | Allowed target statuses |
+|---|---|
+| Applied | Under Review, Rejected |
+| Under Review | Shortlisted, Rejected |
+| Shortlisted | Hired, Rejected |
+| Hired | None |
+| Rejected | None |
+
+Hired and Rejected are terminal. Skipped, backward and same-status transitions are rejected.
+
+### Authorization and consistency
+
+- Recruiter only; Hiring Managers cannot update official status.
+- Existing applications of Published and Closed jobs remain eligible for permitted transitions under Q-A4.
+- Explicit confirmation is required. Frontend Cancel must not send a mutation.
+- `confirmed=false` returns HTTP 422 with `CONFIRMATION_REQUIRED`.
+- A stale `expectedStatus`, disallowed transition or ineligible job state returns HTTP 409 with `CONFLICT`.
+- The backend locks the application row using `SELECT FOR UPDATE` and rechecks its current status.
+- The status update and one `status_changes` event are committed atomically.
+- History records application ID, previous status, new status, authenticated actor and timestamp.
+- Failed transactions roll back both writes.
+- Concurrent requests with the same expected status permit only one successful transition; the stale request returns HTTP 409.
+- Status changes are independent of notes, scorecards and automated matching under CL-01.
+- After leaving Shortlisted, the application becomes inaccessible to Hiring Managers on their next protected request.
+
+### Frontend integration
+
+Use `permissions.canUpdateStatus` and `permissions.allowedTransitions` from Applicant Detail. Do not hard-code an independent transition policy.
+
+Reload list and detail after success. On HTTP 409, refresh the application before another attempt.
+
+Candidate Tracking must expose the updated official status through the existing valid tracking link. Integrated smoke testing remains pending.
+
+### TypeScript
+
+```ts
+export interface ApplicationStatusUpdateRequest {
+  expectedStatus: ApplicationStatus;
+  status: ApplicationStatus;
+  confirmed: boolean;
+}
+
+export interface ApplicationStatusUpdateResponse {
+  id: string;
+  status: ApplicationStatus;
+}
+```
 
 ## 8. Error mapping
 
@@ -225,9 +299,12 @@ Frontend submits only after explicit user confirmation; cancel does not send a m
 | 404 | APPLICATION_NOT_FOUND | Unknown application ID |
 | 404 | CV_NOT_FOUND | Authorized application but CV file missing |
 | 422 | VALIDATION_ERROR | Invalid input/query |
-| 409 | CONFLICT | Proposed stale/invalid status mutation |
+| 404 | JOB_NOT_FOUND | Associated job missing |
+| 422 | CONFIRMATION_REQUIRED | Explicit confirmation is false |
+| 409 | CONFLICT | Stale status, invalid transition or ineligible job state |
+| 503 | MATCHING_UNAVAILABLE | Unknown persisted matching state |
 
-Resource-specific codes are proposed additions to the existing error convention. Denied requests must not return protected business data. Log denied access as required by TC-04/05, without CV content or tokens.
+Resource-specific codes follow the current backend implementation. Denied requests must not return protected business data. Log denied access as required by TC-04/05, without CV content or tokens.
 
 ## 9. Acceptance and dependencies
 
@@ -236,6 +313,34 @@ Resource-specific codes are proposed additions to the existing error convention.
 - TC-13: existing Closed-job applications remain readable.
 - TC-16/17: matching states/evidence, original CV still available, no automated status changes; coordinate matching owner.
 - TC-18: Recruiter list, name/email, combined filters, newest/oldest/score sort, empty state, no business writes.
-- TC-20: explicit confirm/cancel, atomic history, invalid transitions under draft policy; dependent on decisions above.
-- Current jobs assignment endpoint only accepts Draft and replaces assignments without recording history in the shown function. Coordinate with jobs owner to support confirmed Published/Closed reassignment and assignment history before claiming full TC-04/11 coverage.
-- Triết supplied the matching integration contract and PA3 table names; matching ORM/migration and status-history implementation remain unverified in the supplied source. Coordinate ownership/migration order before adding schemas. Verify branch name and current source before implementing; no test has been run for this new contract.
+- TC-20: valid and invalid transitions, explicit confirmation, stale status, Recruiter-only mutation, Closed-job support, concurrent requests and simulated atomic rollback verified locally. Frontend Cancel and integrated acceptance remain pending.
+- Published/Closed assignment reassignment and history are integrated in the current backend baseline.
+- Notes and human scorecard integration remain under their respective owner contracts.
+
+## 10. Local verification evidence
+
+Date: 9 December 2026.
+
+Environment: Docker Compose `minita-gman-test`, PostgreSQL, Python 3.12, pytest 8.4.2.
+
+Migration: `0007_status_changes` successfully applied.
+
+| Test group | Passed |
+|---|---:|
+| Existing backend regression tests | 61 |
+| Valid transitions and history | 6 |
+| Invalid transitions and terminal states | 19 |
+| Authentication, authorization and CSRF | 5 |
+| Confirmation and stale status | 2 |
+| Job lifecycle and allowed transitions | 4 |
+| Hiring Manager access revocation | 2 |
+| Concurrent status updates | 1 |
+| Simulated atomic rollback | 1 |
+| Total | 101 |
+
+Full regression result: **101 passed, 9 warnings in 3.64s**.
+
+The warnings are dependency deprecation warnings.
+This result is a backend test pass rate, not code coverage or full PA4 acceptance.
+
+Pending: frontend integration, Candidate Tracking smoke, staging verification, cross-module regression and formal PA5 acceptance.

@@ -22,6 +22,8 @@ from app.applications.staff_schemas import (
     ApplicantSummaryOut,
     ApplicationSort,
     ApplicationStatus,
+    ApplicationStatusUpdateIn,
+    ApplicationStatusUpdateOut,
     CriterionEvidenceOut,
     CvMetadataOut,
     MatchState,
@@ -30,7 +32,10 @@ from app.applications.staff_schemas import (
 from app.auth.dependencies import (
     AuthContext,
     get_auth_context,
+    require_recruiter,
 )
+from app.applications.status_policy import get_allowed_transitions
+from app.applications.status_service import update_application_status
 from app.db import get_db
 from app.errors import AppError
 from app.jobs.models import Job
@@ -203,24 +208,31 @@ def list_applications(
     )
 
 
+
 def _build_permissions(
     auth: AuthContext,
     job: Job,
+    application: Application,
 ) -> ApplicantPermissionsOut:
     """Return business permissions for an authorized application."""
 
     is_recruiter = auth.user.role == "Recruiter"
+
+    allowed_transitions = (
+        get_allowed_transitions(application.status)
+        if is_recruiter and job.status in ("Published", "Closed")
+        else []
+    )
 
     return ApplicantPermissionsOut(
         can_view_cv=True,
         can_read_notes=is_recruiter,
         can_add_note=is_recruiter,
         can_submit_scorecard=True,
-        can_update_status=(
-            is_recruiter
-            and job.status == "Published"
-        ),
+        can_update_status=bool(allowed_transitions),
+        allowed_transitions=allowed_transitions,
     )
+
 
 
 @router.get(
@@ -320,7 +332,7 @@ def get_application_detail(
         match_score=match_score,
         calculated_at=calculated_at,
         evidence=evidence,
-        permissions=_build_permissions(auth, job),
+        permissions=_build_permissions(auth, job, application),
     )
 
 
@@ -392,4 +404,25 @@ def get_application_cv(
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+@router.patch(
+    "/{application_id}/status",
+    response_model=ApplicationStatusUpdateOut,
+    status_code=200,
+)
+def patch_application_status(
+    application_id: str,
+    payload: ApplicationStatusUpdateIn,
+    auth: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> ApplicationStatusUpdateOut:
+    """Update the official status of an application."""
+
+    return update_application_status(
+        db=db,
+        auth=auth,
+        application_id=application_id,
+        payload=payload,
     )

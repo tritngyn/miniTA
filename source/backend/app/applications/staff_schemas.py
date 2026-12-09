@@ -2,8 +2,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 ApplicationStatus = Literal[
     "Applied",
@@ -172,6 +171,9 @@ class ApplicantPermissionsOut(BaseModel):
     can_update_status: bool = Field(
         serialization_alias="canUpdateStatus"
     )
+    allowed_transitions: list[ApplicationStatus] = Field(
+        serialization_alias="allowedTransitions"
+    )
 
 
 class ApplicantDetailOut(ApplicantSummaryOut):
@@ -200,3 +202,25 @@ class ApplicantDetailOut(ApplicantSummaryOut):
             )
 
         return self
+
+
+class ApplicationStatusUpdateIn(BaseModel):
+    """Explicit request to update an official application status."""
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+        extra="forbid",
+    )
+
+    expected_status: ApplicationStatus = Field(
+        alias="expectedStatus"
+    )
+    status: ApplicationStatus
+    confirmed: StrictBool
+
+
+class ApplicationStatusUpdateOut(BaseModel):
+    """Response after a successful official status update."""
+
+    id: str
+    status: ApplicationStatus
