@@ -172,6 +172,7 @@ try {
     await productLogin();
     await spaGo('/jobs');
     await page.getByRole('heading', { name: 'Job postings', exact: true }).waitFor();
+    await page.locator('tbody tr').first().waitFor();
     assert((await page.locator('tbody tr').count()) > 0, 'expected mocked job rows');
     await page.getByRole('link', { name: 'Create job posting' }).click();
     await page.waitForURL('**/jobs/new');
@@ -337,6 +338,70 @@ try {
     await page.getByRole('button', { name: 'Save assignments' }).click();
     await page.getByText('Hiring Manager assignment saved. Job status and rubric remain unchanged.').waitFor();
     await page.getByText('Draft', { exact: true }).first().waitFor();
+  });
+
+  await check('product publishing: blocks missing, unapproved and invalid rubrics with corrective links', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD');
+    await page.getByRole('button', { name: 'Publish job' }).click();
+    await page.getByText('Create a rubric with at least one criterion before publishing.').waitFor();
+    await page.getByRole('link', { name: 'Review rubric' }).click();
+    await page.getByRole('button', { name: 'Add criterion' }).click();
+    await page.locator('#criterion-description-0').fill('Product design skills');
+    await page.locator('#criterion-weight-0').fill('100');
+    await page.getByRole('button', { name: 'Save rubric draft' }).click();
+    await page.getByRole('link', { name: 'Back to job' }).click();
+    await page.getByRole('button', { name: 'Publish job' }).click();
+    await page.getByText('Approve the rubric before publishing this job.').waitFor();
+
+    await page.getByRole('link', { name: 'Review rubric' }).click();
+    await page.locator('#criterion-weight-0').fill('99');
+    await page.getByRole('button', { name: 'Save rubric draft' }).click();
+    await page.getByRole('link', { name: 'Back to job' }).click();
+    await page.getByRole('button', { name: 'Publish job' }).click();
+    await page.getByText('Rubric weights must all be positive and total exactly 100% before publishing.').waitFor();
+    assert(await page.getByRole('button', { name: 'Confirm publish' }).count() === 0, 'invalid rubric must not open the confirmation dialog');
+  });
+
+  await check('product publishing: valid approved rubric publishes once, copies the public URL and freezes rubric', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD/rubric');
+    await page.getByRole('button', { name: 'Add criterion' }).click();
+    await page.locator('#criterion-description-0').fill('Product design skills');
+    await page.locator('#criterion-weight-0').fill('100');
+    await page.getByRole('button', { name: 'Save rubric draft' }).click();
+    await page.getByRole('button', { name: 'Approve rubric' }).click();
+    await page.getByText('Rubric approved.').waitFor();
+    await page.getByRole('link', { name: 'Back to job' }).click();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (value) => { window.__copiedPublicUrl = value; } },
+      });
+    });
+    await page.getByRole('button', { name: 'Publish job' }).click();
+    await page.getByRole('button', { name: 'Confirm publish' }).click();
+    await page.getByText('Job published. The public job page is ready.').waitFor();
+    await page.getByText('Published', { exact: true }).first().waitFor();
+    assert(await page.getByRole('button', { name: 'Publish job' }).count() === 0, 'a published job must not allow a second publish action');
+    const publicLink = page.getByRole('link', { name: /\/public\/jobs\/product-designer/ });
+    await publicLink.waitFor();
+    await page.getByRole('button', { name: 'Copy public link' }).click();
+    await page.getByText('Public link copied.').waitFor();
+    assert(await page.evaluate(() => window.__copiedPublicUrl) === 'http://localhost:4173/public/jobs/product-designer', 'expected copy action to use the app public route');
+    await page.getByRole('link', { name: 'View rubric' }).click();
+    assert(await page.locator('#criterion-description-0').isDisabled(), 'rubric criteria must be frozen after publication');
+    assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'published rubric must not expose save');
+  });
+
+  await check('product publication: Hiring Manager cannot access the Recruiter publish action', async () => {
+    await open('/jobs/JOB-PD');
+    await page.waitForURL('**/login');
+    await fillByLabel('Work email', 'lena.fischer@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/access-denied');
+    assert(await page.getByRole('button', { name: 'Publish job' }).count() === 0, 'Hiring Manager must not see a product publish action');
   });
 
   await check('product rubric: add, edit and remove criteria; save then explicitly approve a 100% rubric', async () => {
@@ -622,13 +687,34 @@ try {
   });
 
   await check('candidate product routes open directly without staff authentication', async () => {
-    await open('/public/jobs/software-engineer-frontend');
+    await open('/public/jobs/backend-engineer-2026');
     await page.getByText('Job description', { exact: true }).waitFor();
-    assert(new URL(page.url()).pathname === '/public/jobs/software-engineer-frontend', 'public job route should remain open');
+    await page.getByRole('heading', { name: 'Software Engineer (Backend)' }).waitFor();
+    const publicText = await page.locator('body').innerText();
+    assert(!publicText.includes('Marco Silva') && !publicText.includes('Approved'), 'public job must not expose staff assignments or rubric details');
+    assert(new URL(page.url()).pathname === '/public/jobs/backend-engineer-2026', 'seeded public job route should open directly');
+    assert(await page.getByRole('link', { name: 'Apply for this job' }).count() === 1, 'Published job should link to the application form');
+    await page.getByRole('link', { name: 'Apply for this job' }).click();
+    await page.waitForURL('**/public/jobs/backend-engineer-2026/apply');
+    await page.getByRole('heading', { name: 'Software Engineer (Backend)' }).waitFor();
+    assert(await page.getByRole('button', { name: 'Submit application' }).count() === 1, 'Published /apply route should show the real application form');
+    await open('/public/jobs/software-engineer-frontend');
+    await page.getByRole('heading', { name: 'Software Engineer (Frontend)' }).waitFor();
+    assert(new URL(page.url()).pathname === '/public/jobs/software-engineer-frontend', 'candidate public job route should remain open');
     await open(productApplicationPath);
     await page.getByRole('heading', { name: 'Software Engineer (Frontend)' }).waitFor();
     assert(new URL(page.url()).pathname === productApplicationPath, 'application route should remain open');
     assert(await page.getByRole('button', { name: 'Sign out' }).count() === 0, 'candidate application must not require or create staff authentication');
+    await open('/public/jobs/product-designer');
+    await page.getByText('This job link is unavailable').waitFor();
+    await open('/public/jobs/not-a-real-job');
+    await page.getByText('This job link is unavailable').waitFor();
+    await open('/public/jobs/product-marketing-manager');
+    await page.getByText('This job is closed', { exact: true }).waitFor();
+    assert(await page.getByRole('button', { name: 'Applications closed' }).isDisabled(), 'Closed job should not accept applications');
+    await open('/public/jobs/product-marketing-manager/apply');
+    await page.getByText('Applications are closed', { exact: true }).waitFor();
+    assert(await page.getByRole('button', { name: 'Submit application' }).count() === 0, 'direct Closed apply route must not render the form');
     await open('/candidate/tracking');
     await page.getByText('Application status', { exact: true }).first().waitFor();
     assert(new URL(page.url()).pathname === '/candidate/tracking', 'candidate tracking route should remain open');
@@ -751,7 +837,7 @@ try {
     await page.getByText('We have not retried it automatically.').waitFor();
     await setApplicationMockHooks(page, { errors: { submit: { status: 409, body: { code: 'JOB_NOT_ACCEPTING_APPLICATIONS', message: 'This job cannot accept applications.' } } } });
     await page.getByRole('button', { name: 'Submit application' }).click();
-    await page.getByText('Applications are unavailable').waitFor();
+    await page.getByText('Applications are closed', { exact: true }).waitFor();
 
     await open('/public/jobs/product-marketing-manager/apply');
     await page.getByText('This job is closed and no longer accepts applications.').waitFor();
@@ -846,13 +932,28 @@ try {
     });
 
     try {
-      await apiPage.goto(`${apiBaseUrl}/public/jobs/qa-role/apply`, { waitUntil: 'networkidle' });
+      // qa-role is deliberately absent from demo fixtures; exercise the actual browser round trip.
+      await apiPage.goto(`${apiBaseUrl}/public/jobs/qa-role`, { waitUntil: 'networkidle' });
+      await apiPage.waitForSelector('html[data-app-ready="true"]');
+      await apiPage.getByRole('heading', { name: 'Synthetic QA Role' }).waitFor();
+      await apiPage.getByText('Synthetic public role.', { exact: true }).waitFor();
+      assert(new URL(apiPage.url()).pathname === '/public/jobs/qa-role', 'synthetic public role page should open at its own slug');
+      await apiPage.getByRole('link', { name: 'Apply for this job' }).click();
+      await apiPage.waitForURL('**/public/jobs/qa-role/apply');
       await apiPage.waitForSelector('html[data-app-ready="true"]');
       await apiPage.getByRole('heading', { name: 'Synthetic QA Role' }).waitFor();
       assert(await apiPage.locator('#application-answer-sq_optional').count() === 1, 'real public response optional question was not rendered');
       assert(await apiPage.locator('#application-answer-sq_required').count() === 1, 'real public response required question was not rendered');
       const descriptionLink = apiPage.getByRole('link', { name: 'Read the full job description' });
       assert(new URL(await descriptionLink.getAttribute('href'), apiBaseUrl).pathname === '/public/jobs/qa-role', 'form description link must return to the same actual route slug');
+      await descriptionLink.click();
+      await apiPage.waitForURL('**/public/jobs/qa-role');
+      await apiPage.getByRole('heading', { name: 'Synthetic QA Role' }).waitFor();
+      await apiPage.getByText('Synthetic public role.', { exact: true }).waitFor();
+      assert(new URL(apiPage.url()).pathname === '/public/jobs/qa-role', 'full description navigation must retain the original slug');
+      await apiPage.getByRole('link', { name: 'Apply for this job' }).click();
+      await apiPage.waitForURL('**/public/jobs/qa-role/apply');
+      await apiPage.getByRole('heading', { name: 'Synthetic QA Role' }).waitFor();
       await fillProductApplication(apiPage);
       await apiPage.locator('#application-answer-sq_optional').fill('');
       await apiPage.locator('#application-answer-sq_required').fill('Synthetic required answer.');
@@ -1300,7 +1401,8 @@ try {
     await page.waitForURL('**/login');
     await open('/');
     await page.getByRole('link', { name: 'View sample job' }).click();
-    await page.waitForURL('**/public/jobs/JOB-FE');
+    await page.waitForURL('**/public/jobs/backend-engineer-2026');
+    await page.getByRole('heading', { name: 'Software Engineer (Backend)' }).waitFor();
     await open('/');
     await page.getByRole('link', { name: 'See how it works' }).click();
     assert(await page.evaluate(() => location.hash === '#how-it-works'), 'anchor did not update the hash');

@@ -14,6 +14,7 @@ interface ConfirmDialogProps {
   onConfirm: () => void;
   onClose: () => void;
   destructive?: boolean;
+  confirmDisabled?: boolean;
   children?: ReactNode;
 }
 
@@ -26,6 +27,7 @@ export function ConfirmDialog({
   onConfirm,
   onClose,
   destructive = false,
+  confirmDisabled = false,
   children,
 }: ConfirmDialogProps) {
   return (
@@ -44,6 +46,7 @@ export function ConfirmDialog({
         <Button
           onClick={onConfirm}
           variant="contained"
+          disabled={confirmDisabled}
           sx={
             destructive
               ? {

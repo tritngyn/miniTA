@@ -289,13 +289,14 @@ export function ProductApplicationForm() {
   }
 
   const blockedByRequest = requestError?.code === 'JOB_NOT_FOUND' || requestError?.code === 'JOB_CLOSED' || requestError?.code === 'JOB_NOT_ACCEPTING_APPLICATIONS';
-  if (job.status === 'Closed' || blockedByRequest) {
+  if (job.status !== 'Published' || blockedByRequest) {
+    const closed = job.status === 'Closed' || requestError?.code === 'JOB_CLOSED' || requestError?.code === 'JOB_NOT_ACCEPTING_APPLICATIONS';
     return (
       <CandidateShell breadcrumb="Application">
         <div style={{ maxWidth: 720 }}>
           <PageHeader title={job.title} description={`${job.department} · ${job.employmentType} · ${job.location}`} />
-          <Callout variant="warning" role="status" title="Applications are unavailable">
-            {requestError?.message ?? 'This job is closed and no longer accepts applications.'}
+          <Callout variant={closed ? 'warning' : 'error'} role={closed ? 'status' : 'alert'} title={closed ? 'Applications are closed' : 'This job is not available'}>
+            {requestError?.message ?? (closed ? 'This job is closed and no longer accepts applications.' : 'Applications are only available for published jobs.')}
           </Callout>
           <p style={{ marginTop: 20 }}><RouterLink to={`/public/jobs/${encodeURIComponent(job.slug)}`}>Return to the public job</RouterLink></p>
         </div>
