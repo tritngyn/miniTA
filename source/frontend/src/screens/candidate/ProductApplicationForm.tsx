@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link as RouterLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -43,6 +43,11 @@ function getErrorMessage(error: unknown) {
 
 export function ProductApplicationForm() {
   const { slug } = useParams<{ slug: string }>();
+  const { key } = useLocation();
+  return <ApplicationFormVisit key={`${key}:${slug ?? ''}`} slug={slug} />;
+}
+
+function ApplicationFormVisit({ slug }: { slug: string | undefined }) {
   const navigate = useNavigate();
   const [job, setJob] = useState<PublicJobResponse | null>(null);
   const [loadedSlug, setLoadedSlug] = useState<string | null>(null);
@@ -58,11 +63,16 @@ export function ProductApplicationForm() {
   const [submitting, setSubmitting] = useState(false);
   const [privacyNoticeOpen, setPrivacyNoticeOpen] = useState(false);
   const [errorFocusVersion, setErrorFocusVersion] = useState(0);
-  const submitLock = useRef(false);
+  const pendingSubmission = useRef<symbol | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const errorSummaryRef = useRef<HTMLDivElement>(null);
   const requestErrorRef = useRef<HTMLDivElement>(null);
   const duplicateErrorRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => () => {
+    // Invalidate this visit's response handlers while allowing the POST to finish.
+    pendingSubmission.current = null;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -208,7 +218,7 @@ export function ProductApplicationForm() {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitLock.current) return;
+    if (pendingSubmission.current) return;
     setAttempted(true);
     setServerErrors({});
     setRequestError(null);
@@ -223,7 +233,8 @@ export function ProductApplicationForm() {
     }
     if (!job || !slug || !cv || job.status !== 'Published') return;
 
-    submitLock.current = true;
+    const submission = Symbol();
+    pendingSubmission.current = submission;
     setSubmitting(true);
     try {
       const result = await applicationsApi.submit(slug, {
@@ -237,12 +248,14 @@ export function ProductApplicationForm() {
         })),
         cv,
       });
+      if (pendingSubmission.current !== submission) return;
       const receipt: Omit<ApplicationSubmissionResponse, 'applicationId'> = {
         referenceCode: result.referenceCode,
         emailDeliveryStatus: result.emailDeliveryStatus,
       };
       navigate('/candidate/application-submitted', { state: { submissionReceipt: receipt } });
     } catch (cause) {
+      if (pendingSubmission.current !== submission) return;
       if (cause instanceof ApiError) {
         if (cause.code === 'DUPLICATE_ACTIVE_APPLICATION') {
           setDuplicateMessage(cause.message);
@@ -266,8 +279,10 @@ export function ProductApplicationForm() {
       setAttempted(true);
       setErrorFocusVersion((current) => current + 1);
     } finally {
-      submitLock.current = false;
-      setSubmitting(false);
+      if (pendingSubmission.current === submission) {
+        pendingSubmission.current = null;
+        setSubmitting(false);
+      }
     }
   };
 

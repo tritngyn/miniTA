@@ -130,6 +130,41 @@ async function setApplicationMockHooks(targetPage, { delay = 0, errors = {}, cal
   }, { nextDelay: delay, nextErrors: errors, nextCalls: calls });
 }
 
+async function openApprovedDraft() {
+  await productLogin();
+  await spaGo('/jobs/JOB-PD/rubric');
+  await page.getByRole('button', { name: 'Add criterion' }).click();
+  await page.locator('#criterion-description-0').fill('Product design skills');
+  await page.locator('#criterion-weight-0').fill('100');
+  await page.getByRole('button', { name: 'Save rubric draft' }).click();
+  await page.getByRole('button', { name: 'Approve rubric' }).click();
+  await page.getByText('Rubric approved.').waitFor();
+  await page.getByRole('link', { name: 'Back to job' }).click();
+}
+
+async function submitPublishConflict(refreshedJob, refreshFails = false) {
+  await openApprovedDraft();
+  await page.getByRole('button', { name: 'Publish job' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Publish this job?' });
+  await page.evaluate(({ refreshedJob, refreshFails }) => Object.assign(window, {
+    __MINITA_MOCK_DELAY_MS__: 300,
+    __MINITA_MOCK_CALLS__: {},
+    __MINITA_MOCK_PUBLISH_CONFLICT__: refreshedJob,
+    __MINITA_MOCK_FAILURES__: refreshFails ? { get: 'Mock job reload failed.' } : {},
+  }), { refreshedJob, refreshFails });
+  await dialog.getByRole('button', { name: 'Confirm publish' }).evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  return dialog;
+}
+
+async function assertPublishCalls(expected) {
+  const calls = await page.evaluate(() => window.__MINITA_MOCK_CALLS__);
+  assert(calls.get === 1, 'expected one job reload after the 409');
+  assert(calls.publish === expected, `expected ${expected} publish request(s), received ${calls.publish}`);
+}
+
 try {
   await check('product auth: valid recruiter login opens protected dashboard; invalid password is rejected', async () => {
     await open('/login');
@@ -364,15 +399,7 @@ try {
   });
 
   await check('product publishing: valid approved rubric publishes once, copies the public URL and freezes rubric', async () => {
-    await productLogin();
-    await spaGo('/jobs/JOB-PD/rubric');
-    await page.getByRole('button', { name: 'Add criterion' }).click();
-    await page.locator('#criterion-description-0').fill('Product design skills');
-    await page.locator('#criterion-weight-0').fill('100');
-    await page.getByRole('button', { name: 'Save rubric draft' }).click();
-    await page.getByRole('button', { name: 'Approve rubric' }).click();
-    await page.getByText('Rubric approved.').waitFor();
-    await page.getByRole('link', { name: 'Back to job' }).click();
+    await openApprovedDraft();
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', {
         configurable: true,
@@ -392,6 +419,51 @@ try {
     await page.getByRole('link', { name: 'View rubric' }).click();
     assert(await page.locator('#criterion-description-0').isDisabled(), 'rubric criteria must be frozen after publication');
     assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'published rubric must not expose save');
+  });
+
+  for (const status of ['Published', 'Closed']) {
+    await check(`product publishing: 409 with ${status} job closes the dialog and shows the conflict`, async () => {
+      const dialog = await submitPublishConflict({ status });
+      await dialog.waitFor({ state: 'hidden' });
+      await page.getByText(status, { exact: true }).waitFor();
+      await page.getByRole('alert').filter({ hasText: 'Only Draft jobs can be published.' }).waitFor();
+      assert(await page.getByRole('button', { name: 'Publish job' }).count() === 0, 'refreshed job must no longer offer Publish');
+      await assertPublishCalls(1);
+    });
+  }
+
+  await check('product publishing: 409 with eligible Draft shows an inline conflict and allows an explicit retry', async () => {
+    const dialog = await submitPublishConflict({ status: 'Draft' });
+    await dialog.getByRole('alert').filter({ hasText: 'The job changed while publishing.' }).waitFor();
+    const confirm = dialog.getByRole('button', { name: 'Confirm publish' });
+    assert(await confirm.isEnabled(), 'refreshed eligible Draft should allow confirmation');
+    await assertPublishCalls(1);
+    await confirm.evaluate((button) => {
+      button.click();
+      button.click();
+    });
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByText('Job published. The public job page is ready.').waitFor();
+    await assertPublishCalls(2);
+  });
+
+  await check('product publishing: 409 with ineligible Draft disables confirmation', async () => {
+    const dialog = await submitPublishConflict({ rubric: null });
+    const alert = dialog.getByRole('alert').filter({ hasText: 'The job changed while publishing.' });
+    await alert.getByText('Create a rubric with at least one criterion before publishing.').waitFor();
+    assert(await dialog.getByRole('button', { name: 'Confirm publish' }).isDisabled(), 'refreshed ineligible Draft must block confirmation');
+    await assertPublishCalls(1);
+  });
+
+  await check('product publishing: failed 409 reload keeps the error inline and blocks stale confirmation', async () => {
+    const dialog = await submitPublishConflict({ status: 'Draft' }, true);
+    const alert = dialog.getByRole('alert').filter({ hasText: 'The job changed while publishing.' });
+    await alert.getByText(/Reload this page to check its current status/).waitFor();
+    assert(await dialog.getByRole('button', { name: 'Confirm publish' }).isDisabled(), 'a failed reload must block confirmation');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert(await page.getByRole('button', { name: 'Publish job' }).isDisabled(), 'closing the dialog must keep publishing blocked until the page reloads');
+    await assertPublishCalls(1);
   });
 
   await check('product publication: Hiring Manager cannot access the Recruiter publish action', async () => {
@@ -874,13 +946,16 @@ try {
     assert(!body.includes('Candidate Example') && !body.includes('candidate.delayed@example.com'), 'confirmation must not expose submitted PII');
   });
 
-  await check('product application: real API mode constructs multipart request and maps intercepted backend errors', async () => {
+  await check('product application: real API mode verifies multipart requests, responses and receipt navigation by visit', async () => {
     apiServer = spawn(
       process.execPath,
       [viteBin, '--host', '127.0.0.1', '--port', '4174', '--strictPort'],
       { cwd: appRoot, stdio: 'ignore', env: { ...process.env, VITE_API_MODE: 'real' } },
     );
     const apiBaseUrl = 'http://127.0.0.1:4174';
+    const qaJobPath = '/public/jobs/qa-role';
+    const qaApplyPath = `${qaJobPath}/apply`;
+    const qaPostUrl = `${apiBaseUrl}/api${qaJobPath}/applications`;
     const apiStartedAt = Date.now();
     for (;;) {
       try {
@@ -900,6 +975,7 @@ try {
       status: 201,
       body: { applicationId: 'server-app-id', referenceCode: 'APP-2026-SYNTHETIC', emailDeliveryStatus: 'Queued' },
     };
+    let postResponseGate = null;
     let firstRequestDetails = null;
     await apiPage.route('**/api/public/jobs/qa-role', async (route) => {
       getCalls += 1;
@@ -913,8 +989,10 @@ try {
         ],
       }) });
     });
-    await apiPage.route('**/api/public/jobs/qa-role/applications', async (route) => {
+    await apiPage.route(qaPostUrl, async (route) => {
       postCalls += 1;
+      const { status, body: responseBody } = postResult;
+      const responseGate = postResponseGate;
       const request = route.request();
       if (postCalls === 1) {
         const headers = await request.allHeaders();
@@ -924,11 +1002,12 @@ try {
         const answerPayload = body.match(/name="answers"\r\n\r\n([^\r]*)/)?.[1];
         firstRequestDetails = { url: request.url(), method: request.method(), contentType, boundary, body, answerPayload, csrf: headers['x-csrf-token'] };
       }
-      if (postResult.status === 0) {
+      if (status === 0) {
         await route.abort('failed');
         return;
       }
-      await route.fulfill({ status: postResult.status, contentType: 'application/json', body: JSON.stringify(postResult.body) });
+      if (responseGate) await responseGate;
+      await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(responseBody) });
     });
 
     try {
@@ -959,6 +1038,7 @@ try {
       await apiPage.locator('#application-answer-sq_required').fill('Synthetic required answer.');
       await apiPage.getByRole('button', { name: 'Submit application' }).click();
       await apiPage.getByText('APP-2026-SYNTHETIC', { exact: true }).waitFor();
+      assert(new URL(apiPage.url()).pathname === '/candidate/application-submitted', 'HTTP 201 on the original form should open the receipt');
       assert(getCalls >= 1 && getUrls.every((url) => url.endsWith('/api/public/jobs/qa-role')), 'the public GET endpoint must use the route slug');
       assert(firstRequestDetails?.url === 'http://127.0.0.1:4174/api/public/jobs/qa-role/applications', 'POST must use the public slug, not the job ID');
       assert(firstRequestDetails.method === 'POST', 'application submission must use POST');
@@ -1003,6 +1083,45 @@ try {
       await apiPage.getByRole('button', { name: 'Submit application' }).click();
       await apiPage.getByText('We have not retried it automatically.').waitFor();
       assert(postCalls === 5, 'an ambiguous network failure must not trigger an automatic retry');
+
+      postResult = { status: 201, body: { applicationId: 'late-server-id', referenceCode: 'LATE-RECEIPT', emailDeliveryStatus: 'Queued' } };
+      for (const reopen of [false, true]) {
+        await apiPage.goto(`${apiBaseUrl}${qaApplyPath}`, { waitUntil: 'networkidle' });
+        await fillProductApplication(apiPage);
+        const { promise, resolve: releaseResponse } = Promise.withResolvers();
+        postResponseGate = promise;
+        try {
+          const requestStarted = apiPage.waitForRequest(qaPostUrl);
+          await apiPage.getByRole('button', { name: 'Submit application' }).click();
+          await requestStarted;
+          await apiPage.getByRole('link', { name: 'Back to the job' }).click();
+          await apiPage.waitForURL(`${apiBaseUrl}${qaJobPath}`);
+          const applyLink = apiPage.getByRole('link', { name: 'Apply for this job' });
+          await applyLink.waitFor();
+          if (reopen) {
+            await applyLink.click();
+            await apiPage.waitForURL(`${apiBaseUrl}${qaApplyPath}`);
+            await apiPage.locator('#application-full-name').fill('New form visit');
+          }
+
+          const responseReceived = apiPage.waitForResponse((response) => response.url() === qaPostUrl && response.status() === 201);
+          releaseResponse();
+          const response = await responseReceived;
+          assert(await response.finished() === null, 'the browser should receive the delayed 201 after leaving the original form');
+          await apiPage.waitForLoadState('networkidle');
+          const expectedPath = reopen ? qaApplyPath : qaJobPath;
+          assert(new URL(apiPage.url()).pathname === expectedPath, `late HTTP 201 should keep the browser at ${expectedPath}`);
+          if (reopen) {
+            assert(await apiPage.locator('#application-full-name').inputValue() === 'New form visit', 'late HTTP 201 should preserve input on the reopened form');
+          } else {
+            assert(await applyLink.isVisible(), 'the public job page should still offer Apply after the late 201');
+          }
+        } finally {
+          releaseResponse();
+          postResponseGate = null;
+        }
+      }
+      assert(postCalls === 7, 'leaving or reopening the form should not resubmit the application');
     } finally {
       await apiContext.close();
       apiServer.kill();
