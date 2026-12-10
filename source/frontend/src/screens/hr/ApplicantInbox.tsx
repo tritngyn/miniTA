@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
+import { ScreenLink as RouterLink, useProductMode, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import MenuItem from '@mui/material/MenuItem';
 import Table from '@mui/material/Table';
@@ -17,12 +17,19 @@ import { PipelineSummary } from '../../components/PipelineSummary';
 import { formatShortDate, useDemo } from '../../data/store';
 import { tokens } from '../../theme';
 import type { ApplicationStatus } from '../../data/types';
+import { ProductApplicantInbox } from './ProductApplicantInbox';
 
 type SortKey = 'newest' | 'oldest' | 'score';
 
 const STATUS_OPTIONS: ApplicationStatus[] = ['Applied', 'Under Review', 'Shortlisted', 'Hired', 'Rejected'];
 
 export function ApplicantInbox() {
+  const productMode = useProductMode();
+  if (productMode) return <ProductApplicantInbox />;
+  return <PrototypeApplicantInbox />;
+}
+
+function PrototypeApplicantInbox() {
   const { applications, jobs } = useDemo();
   const [searchParams] = useScreenSearchParams();
   const emptyScenario = searchParams.get('state') === 'empty';

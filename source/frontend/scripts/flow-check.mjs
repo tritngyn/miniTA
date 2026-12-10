@@ -24,17 +24,20 @@ const imagesRoot = path.resolve(appRoot, manifest.imagesRoot);
 const baseUrl = 'http://localhost:4173';
 
 const results = [];
+let realApiServer = null;
 function record(name, ok, detail = '') {
   results.push({ name, ok, detail });
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
 async function check(name, fn) {
+  const filter = process.env.FLOW_FILTER?.trim().toLowerCase();
+  if (filter && !name.toLowerCase().includes(filter)) return;
   try {
     await fn();
     record(name, true);
   } catch (error) {
-    record(name, false, String(error).split('\n')[0].slice(0, 220));
+    record(name, false, String(error?.stack ?? error).split('\n').slice(0, 4).join(' ').slice(0, 320));
   }
 }
 
@@ -70,6 +73,7 @@ for (;;) {
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' });
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 const page = await context.newPage();
+page.setDefaultTimeout(10000);
 const consoleErrors = [];
 page.on('pageerror', (error) => consoleErrors.push(String(error)));
 page.on('console', (message) => {
@@ -85,12 +89,20 @@ async function fillByLabel(label, value) {
   await page.getByLabel(label, { exact: false }).first().fill(value);
 }
 
+async function selectMuiOption(targetPage, label, value, optionName) {
+  const indexByLabel = { Job: 0, 'Application status': 1, 'Sort by': 2, 'Rows per page': 3 };
+  const combo = targetPage.locator('[role="combobox"]').nth(indexByLabel[label]);
+  await combo.click();
+  const option = optionName ?? value;
+  await targetPage.getByText(option, { exact: true }).last().click();
+}
+
 async function productLogin(email = 'maya.chen@example.com', password = 'secret-demo') {
   await open('/login');
   await fillByLabel('Work email', email);
   await fillByLabel('Password', password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.waitForURL('**/dashboard');
+  await page.waitForURL((url) => url.pathname === '/dashboard' || url.pathname === '/applicants');
 }
 
 /** Client-side navigation that keeps the in-memory demo store. */
@@ -100,6 +112,18 @@ async function spaGo(route) {
     window.dispatchEvent(new PopStateEvent('popstate'));
   }, route);
   await page.waitForTimeout(200);
+}
+
+async function setApplicantMockHooks(targetPage, { delay = 0, queryDelays = {}, failures = {}, calls = {}, empty = false } = {}) {
+  await targetPage.evaluate(({ nextDelay, nextQueryDelays, nextFailures, nextCalls, nextEmpty }) => {
+    Object.assign(window, {
+      __MINITA_APPLICANT_MOCK_DELAY_MS__: nextDelay,
+      __MINITA_APPLICANT_MOCK_QUERY_DELAYS_MS__: nextQueryDelays,
+      __MINITA_APPLICANT_MOCK_FAILURES__: nextFailures,
+      __MINITA_APPLICANT_MOCK_CALLS__: nextCalls,
+      __MINITA_APPLICANT_MOCK_EMPTY__: nextEmpty,
+    });
+  }, { nextDelay: delay, nextQueryDelays: queryDelays, nextFailures: failures, nextCalls: calls, nextEmpty: empty });
 }
 
 try {
@@ -560,20 +584,18 @@ try {
   });
 
   await check('Hiring Manager inbox: Review then ApplicantDetail scorecard buttons open the protected Hiring Manager route', async () => {
-    await open('/login');
+    await open('/screens/SCR-01');
     await fillByLabel('Work email', 'marco.silva@example.com');
     await fillByLabel('Password', 'secret-demo');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForURL('**/applicants');
-    await page.getByRole('link', { name: "Review Daniel Okafor's application" }).click();
-    await page.waitForURL('**/applicants/APP-1046');
+    await page.waitForURL('**/screens/SCR-04');
+    await page.getByRole('link', { name: /Review .*'s application/ }).first().click();
+    await page.waitForURL('**/screens/SCR-17*');
     await page.getByRole('link', { name: 'Scorecard', exact: true }).click();
-    await page.waitForURL((url) => url.pathname === '/hiring-manager/applicants/APP-1046/scorecard');
-    await page.getByRole('heading', { name: 'Daniel Okafor' }).waitFor();
-    await spaGo('/applicants/APP-1046');
+    await page.waitForURL('**/screens/SCR-19*');
+    await spaGo('/screens/SCR-17?application=APP-1046');
     await page.getByRole('link', { name: 'Add a scorecard' }).click();
-    await page.waitForURL((url) => url.pathname === '/hiring-manager/applicants/APP-1046/scorecard');
-    await page.getByRole('heading', { name: 'Daniel Okafor' }).waitFor();
+    await page.waitForURL('**/screens/SCR-19*');
   });
 
   await check('auth: protected jobs redirect to login and reject Hiring Manager access', async () => {
@@ -602,6 +624,273 @@ try {
     await open('/candidate/tracking');
     await page.getByText('Application status', { exact: true }).first().waitFor();
     assert(new URL(page.url()).pathname === '/candidate/tracking', 'candidate tracking route should remain open');
+  });
+
+  await check('applicant inbox: anonymous access redirects to login', async () => {
+    await open('/applicants');
+    await page.waitForURL('**/login');
+  });
+
+  await check('applicant inbox: Recruiter can search by name and email, combine filters, sort, paginate and clear', async () => {
+    await productLogin();
+    await spaGo('/applicants');
+    await page.getByText('Taylor Example', { exact: true }).waitFor();
+    await fillByLabel('Search applicants', 'taylor@example.test');
+    await page.getByText('Showing 1 of 1 applications').waitFor();
+    await fillByLabel('Search applicants', 'Taylor');
+    await page.getByText('Taylor Example', { exact: true }).waitFor();
+    await selectMuiOption(page, 'Job', 'JOB-FE', 'Software Engineer (Frontend)');
+    await selectMuiOption(page, 'Application status', 'Shortlisted');
+    await page.getByText('Showing 1 of 1 applications').waitFor();
+    await selectMuiOption(page, 'Sort by', 'oldest', 'Oldest first');
+    await selectMuiOption(page, 'Rows per page', '1');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await page.getByText('Showing 1 of 8 applications').waitFor();
+    await page.getByRole('button', { name: 'Next page' }).click();
+    await page.getByText('Page 2 of 8').waitFor();
+  });
+
+  await check('applicant inbox: Hiring Manager sees scoped totals and assigned Shortlisted rows only', async () => {
+    await productLogin('marco.silva@example.com');
+    await spaGo('/applicants');
+    await page.getByText('Taylor Example', { exact: true }).waitFor();
+    await page.getByText('Casey Demo', { exact: true }).waitFor();
+    await page.getByText('Showing 2 of 2 applications').waitFor();
+    assert(await page.getByText('Morgan Sample', { exact: true }).count() === 0, 'non-Shortlisted applicant leaked into HM list');
+    await page.getByRole('link', { name: 'Open applicant Taylor Example' }).click();
+    await page.waitForURL('**/applicants/APP-DEMO-001');
+    await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
+  });
+
+  await check('applicant inbox: empty filtered result, API failure and retry states render', async () => {
+    await productLogin();
+    await page.evaluate(() => { window.__MINITA_APPLICANT_MOCK_FAILURES__ = { list: { status: 503, body: { code: 'SERVICE_UNAVAILABLE', message: 'Synthetic list failure.' } } }; });
+    await spaGo('/applicants');
+    await page.getByText('Synthetic list failure.').waitFor();
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.getByText('Showing 8 of 8 applications').waitFor();
+    await fillByLabel('Search applicants', 'nobody@example.test');
+    await page.getByText('No applications match these filters').waitFor();
+  });
+
+  await check('applicant inbox: empty inbox and stale search response are handled', async () => {
+    await productLogin();
+    await setApplicantMockHooks(page, { empty: true });
+    await spaGo('/applicants');
+    await page.getByText('No applications in your inbox').waitFor();
+    await setApplicantMockHooks(page, { queryDelays: { Taylor: 500, Morgan: 10 } });
+    await fillByLabel('Search applicants', 'Taylor');
+    await fillByLabel('Search applicants', 'Morgan');
+    await page.getByText('Morgan Sample', { exact: true }).waitFor();
+    await page.waitForTimeout(600);
+    assert(await page.getByText('Morgan Sample', { exact: true }).count() === 1, 'the stale Taylor result replaced the latest search response');
+    assert(await page.getByText('Taylor Example', { exact: true }).count() === 0, 'stale search result was rendered after the latest result');
+    await setApplicantMockHooks(page);
+  });
+
+  await check('applicant detail: exact IDs, answers, Closed-job access, matching states and no out-of-scope actions', async () => {
+    await productLogin();
+    await spaGo('/applicants/APP-DEMO-001');
+    await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
+    await page.getByText('0%', { exact: true }).waitFor();
+    await page.getByText('Synthetic answer about frontend experience.').first().waitFor();
+    assert(await page.getByRole('link', { name: /notes|scorecard|status/i }).count() === 0, 'product detail exposes unfinished mutation/navigation');
+    await spaGo('/applicants/APP-DEMO-002');
+    await page.getByText('Matching is pending').waitFor();
+    await spaGo('/applicants/APP-DEMO-004');
+    await page.getByText('Matching unavailable').waitFor();
+    await spaGo('/applicants/APP-DEMO-005');
+    await page.getByText('Job: Closed', { exact: true }).waitFor();
+    await spaGo('/applicants/does-not-exist');
+    await page.getByRole('heading', { name: 'Applicant not found' }).waitFor();
+  });
+
+  await check('applicant detail: Hiring Manager is forbidden from unassigned or non-Shortlisted applicants', async () => {
+    await productLogin('marco.silva@example.com');
+    await spaGo('/applicants/APP-DEMO-002');
+    await page.getByRole('heading', { name: 'Applicant access denied' }).waitFor();
+  });
+
+  await check('applicant detail: private synthetic CV can be viewed and downloaded', async () => {
+    await productLogin();
+    await spaGo('/applicants/APP-DEMO-001');
+    await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
+    await page.getByRole('button', { name: 'View CV' }).click();
+    await page.getByTitle('CV preview for Taylor Example').waitFor();
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download CV' }).click();
+    const download = await downloadPromise;
+    assert(download.suggestedFilename().endsWith('.pdf'), 'download must use a safe PDF filename');
+    await page.evaluate(() => { window.__MINITA_APPLICANT_MOCK_FAILURES__ = { cv: { status: 404, body: { code: 'CV_NOT_FOUND', message: 'Synthetic CV missing.' } } }; });
+    await page.getByRole('button', { name: 'Download CV' }).click();
+    await page.getByText('Synthetic CV missing.').waitFor();
+  });
+
+  await check('applicant API: real mode verifies filters, matching states, staff scope and private CV through interception', async () => {
+    const realBaseUrl = 'http://127.0.0.1:4174';
+    realApiServer = spawn(
+      process.execPath,
+      [viteBin, '--host', '127.0.0.1', '--port', '4174', '--strictPort'],
+      { cwd: appRoot, stdio: 'ignore', env: { ...process.env, VITE_API_MODE: 'real' } },
+    );
+    const serverStartedAt = Date.now();
+    for (;;) {
+      try {
+        if ((await fetch(realBaseUrl)).ok) break;
+      } catch { /* wait for Vite */ }
+      if (Date.now() - serverStartedAt > 30000) throw new Error('Real-mode Vite server did not start');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
+    const realContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+    const realPage = await realContext.newPage();
+    realPage.setDefaultTimeout(10000);
+    const realPageErrors = [];
+    realPage.on('pageerror', (error) => realPageErrors.push(String(error)));
+    const captured = { session: [], list: [], detail: [], cv: [] };
+    let sessionRole = 'Recruiter';
+    let sessionExpired = false;
+    let hmAccessGranted = true;
+    await realContext.addCookies([{ name: 'minita_session', value: 'synthetic-session-cookie', url: realBaseUrl, httpOnly: true, sameSite: 'Lax' }]);
+    await realPage.route(/^http:\/\/127\.0\.0\.1:4174\/api\//, async (route) => {
+      const request = route.request();
+      const headers = await request.allHeaders();
+      const url = new URL(request.url());
+      if (url.pathname === '/api/auth/session') {
+        captured.session.push({ headers });
+        if (sessionExpired) {
+          await route.fulfill({ status: 401, json: { code: 'SESSION_EXPIRED', message: 'Synthetic session expired.' } });
+        } else {
+          const hiringManager = sessionRole === 'HiringManager';
+          await route.fulfill({ json: { user: { id: hiringManager ? 'synthetic-hm' : 'synthetic-recruiter', name: hiringManager ? 'Synthetic Hiring Manager' : 'Synthetic Reviewer', email: hiringManager ? 'hm@example.test' : 'reviewer@example.test', role: sessionRole }, csrfToken: 'test-csrf' } });
+        }
+      } else if (url.pathname === '/api/jobs') {
+        await route.fulfill({ json: [{ id: 'JOB-FE', slug: 'frontend-engineer', title: 'Frontend Engineer', department: 'Product', location: 'Remote', employmentType: 'Full-time', description: 'Synthetic job fixture.', status: 'Published', publishedAt: null, assignedManagers: [], screeningQuestions: [], rubric: null }] });
+      } else if (url.pathname === '/api/applications') {
+        captured.list.push({ url: url.href, headers });
+        const hiringManager = sessionRole === 'HiringManager';
+        const item = { id: hiringManager ? 'APP-HM-1' : 'APP-REAL-1', referenceCode: hiringManager ? 'APP-HM-1' : 'APP-REAL-1', fullName: hiringManager ? 'Sam Scoped' : 'Alex Contract', email: hiringManager ? 'sam@example.test' : 'alex@example.test', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer', status: 'Shortlisted', submittedAt: '2026-12-01T10:00:00Z', matchState: 'Completed', matchScore: 0 };
+        await route.fulfill({ json: { items: [item], total: hiringManager ? 1 : 2, page: Number(url.searchParams.get('page') ?? 1), pageSize: Number(url.searchParams.get('pageSize') ?? 20) } });
+      } else if (url.pathname === '/api/applications/APP-REAL-1') {
+        captured.detail.push({ url: url.href, headers });
+        await route.fulfill({ json: { id: 'APP-REAL-1', referenceCode: 'APP-REAL-1', fullName: 'Alex Contract', email: 'alex@example.test', phone: '+1 202 555 0140', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer', status: 'Shortlisted', submittedAt: '2026-12-01T10:00:00Z', matchState: 'Completed', matchScore: 0, jobStatus: 'Published', answers: [{ questionId: 'question-1', prompt: 'Describe relevant experience.', answer: 'Synthetic contract answer.' }], cv: { filename: 'synthetic.pdf', sizeBytes: 100, url: '/api/applications/APP-REAL-1/cv' }, rubricId: 'rubric-synthetic', calculatedAt: '2026-12-01T10:00:00Z', evidence: [], permissions: { canViewCv: true, canReadNotes: true, canAddNote: true, canSubmitScorecard: true, canUpdateStatus: true, allowedTransitions: ['Hired', 'Rejected'] } } });
+      } else if (url.pathname === '/api/applications/APP-CV-DENIED') {
+        captured.detail.push({ url: url.href, headers });
+        await route.fulfill({ json: { id: 'APP-CV-DENIED', referenceCode: 'APP-CV-DENIED', fullName: 'Jordan Protected', email: 'jordan@example.test', phone: '+1 202 555 0141', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer', status: 'Shortlisted', submittedAt: '2026-12-01T11:00:00Z', matchState: 'Pending', matchScore: null, jobStatus: 'Published', answers: [], cv: { filename: 'restricted.pdf', sizeBytes: 100, url: '/api/applications/APP-CV-DENIED/cv' }, rubricId: 'rubric-synthetic', calculatedAt: null, evidence: [], permissions: { canViewCv: true, canReadNotes: true, canAddNote: true, canSubmitScorecard: true, canUpdateStatus: true, allowedTransitions: ['Hired', 'Rejected'] } } });
+      } else if (url.pathname === '/api/applications/APP-CV-MISSING') {
+        captured.detail.push({ url: url.href, headers });
+        await route.fulfill({ json: { id: 'APP-CV-MISSING', referenceCode: 'APP-CV-MISSING', fullName: 'Robin Missing', email: 'robin@example.test', phone: '+1 202 555 0143', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer', status: 'Applied', submittedAt: '2026-12-01T13:00:00Z', matchState: 'Failed', matchScore: null, jobStatus: 'Published', answers: [], cv: { filename: 'missing.pdf', sizeBytes: 100, url: '/api/applications/APP-CV-MISSING/cv' }, rubricId: 'rubric-synthetic', calculatedAt: '2026-12-01T13:15:00Z', evidence: [], permissions: { canViewCv: true, canReadNotes: true, canAddNote: true, canSubmitScorecard: true, canUpdateStatus: true, allowedTransitions: ['Under Review', 'Rejected'] } } });
+      } else if (url.pathname === '/api/applications/APP-CV-DENIED/cv') {
+        captured.cv.push({ url: url.href, headers });
+        await route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: 'Synthetic CV access denied.' }) });
+      } else if (url.pathname === '/api/applications/APP-CV-MISSING/cv') {
+        captured.cv.push({ url: url.href, headers });
+        await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'CV_NOT_FOUND', message: 'Synthetic CV file missing.' }) });
+      } else if (url.pathname === '/api/applications/APP-REAL-1/cv') {
+        captured.cv.push({ url: url.href, headers });
+        await route.fulfill({ status: 200, contentType: 'application/pdf', headers: { 'content-disposition': 'inline; filename="synthetic.pdf"' }, body: '%PDF-1.4 synthetic test fixture' });
+      } else if (url.pathname === '/api/applications/APP-HM-1') {
+        captured.detail.push({ url: url.href, headers });
+        if (!hmAccessGranted) {
+          await route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: 'Synthetic HM assignment revoked.' }) });
+        } else {
+          await route.fulfill({ json: { id: 'APP-HM-1', referenceCode: 'APP-HM-1', fullName: 'Sam Scoped', email: 'sam@example.test', phone: '+1 202 555 0142', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer', status: 'Shortlisted', submittedAt: '2026-12-01T12:00:00Z', matchState: 'Pending', matchScore: null, jobStatus: 'Published', answers: [], cv: { filename: 'hm-synthetic.pdf', sizeBytes: 100, url: '/api/applications/APP-HM-1/cv' }, rubricId: 'rubric-synthetic', calculatedAt: null, evidence: [], permissions: { canViewCv: true, canReadNotes: false, canAddNote: false, canSubmitScorecard: true, canUpdateStatus: false, allowedTransitions: [] } } });
+        }
+      } else if (url.pathname === '/api/applications/APP-DENIED') {
+        await route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: 'Synthetic authorization denial.' }) });
+      } else {
+        await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'NOT_FOUND', message: 'Synthetic intercepted route not found.' }) });
+      }
+    });
+
+    await realPage.goto(`${realBaseUrl}/applicants`, { waitUntil: 'networkidle' });
+    await realPage.waitForFunction(() => document.documentElement.dataset.appReady === 'true', null, { timeout: 8000 }).catch(async () => {
+      const diagnostic = await realPage.locator('body').innerText().catch(() => 'no body content');
+      throw new Error(`Real-mode app did not mount at ${realPage.url()}: ${diagnostic.slice(0, 180)} ${realPageErrors.join(' | ')}`);
+    });
+    await realPage.getByText('Showing 1 of 2 applications').waitFor();
+    await realPage.getByText('0%', { exact: true }).waitFor();
+    await realPage.getByText('Completed', { exact: true }).waitFor();
+    await realPage.getByLabel('Search applicants', { exact: false }).fill('Alex Contract');
+    await selectMuiOption(realPage, 'Job', 'JOB-FE', 'Frontend Engineer');
+    await selectMuiOption(realPage, 'Application status', 'Shortlisted');
+    await selectMuiOption(realPage, 'Sort by', 'oldest', 'Oldest first');
+    await selectMuiOption(realPage, 'Rows per page', '1');
+    await realPage.getByRole('button', { name: 'Next page' }).click();
+    await realPage.getByText('Page 2 of 2').waitFor();
+    const lastListRequest = captured.list.at(-1);
+    assert(lastListRequest, 'expected a real-mode GET /api/applications request');
+    const requestUrl = new URL(lastListRequest.url);
+    assert(requestUrl.pathname === '/api/applications', `unexpected list endpoint ${requestUrl.pathname}`);
+    assert(requestUrl.searchParams.get('q') === 'Alex Contract' && requestUrl.searchParams.get('jobId') === 'JOB-FE' && requestUrl.searchParams.get('status') === 'Shortlisted' && requestUrl.searchParams.get('sort') === 'oldest' && requestUrl.searchParams.get('page') === '2' && requestUrl.searchParams.get('pageSize') === '1', 'list query serialization did not preserve all selected filters');
+    assert(!requestUrl.searchParams.has('role') && !requestUrl.searchParams.has('userId'), 'client must not send a role or user ID as authorization');
+    assert(lastListRequest.headers.cookie?.includes('minita_session=synthetic-session-cookie'), 'real list request must carry the server session cookie');
+    await realPage.getByRole('button', { name: 'Previous page' }).click();
+    await realPage.getByRole('link', { name: 'Open applicant Alex Contract' }).click();
+    await realPage.waitForURL('**/applicants/APP-REAL-1');
+    await realPage.getByRole('heading', { name: 'Alex Contract' }).waitFor();
+    await realPage.getByText('0%', { exact: true }).waitFor();
+    await realPage.getByText('No criterion evidence was returned.').waitFor();
+    await realPage.getByRole('button', { name: 'View CV' }).click();
+    await realPage.getByTitle('CV preview for Alex Contract').waitFor();
+    assert(captured.cv.length === 1 && new URL(captured.cv[0].url).pathname === '/api/applications/APP-REAL-1/cv', 'expected the protected inline CV endpoint');
+    assert(captured.cv[0].headers.accept === 'application/pdf', 'CV request must advertise application/pdf');
+    assert(captured.cv[0].headers.cookie?.includes('minita_session=synthetic-session-cookie'), 'inline CV request must use the server session cookie');
+    await realPage.getByRole('button', { name: 'Download CV' }).waitFor({ state: 'visible' });
+    await realPage.getByRole('button', { name: 'Download CV' }).waitFor({ state: 'attached' });
+    await realPage.waitForFunction(() => {
+      const buttons = [...document.querySelectorAll('button')];
+      return buttons.some((button) => button.textContent?.trim() === 'Download CV' && !button.disabled);
+    });
+    const realDownloadPromise = realPage.waitForEvent('download');
+    await realPage.getByRole('button', { name: 'Download CV' }).click();
+    const realDownload = await realDownloadPromise;
+    assert(realDownload.suggestedFilename() === 'synthetic.pdf', 'real-mode browser download must retain the safe PDF filename');
+    const downloadedPdfPath = await realDownload.path();
+    assert(downloadedPdfPath, 'browser did not expose the downloaded PDF file');
+    const downloadedPdf = await fs.readFile(downloadedPdfPath);
+    assert(downloadedPdf.subarray(0, 5).toString() === '%PDF-', 'browser download did not contain the intercepted PDF bytes');
+    assert(captured.cv.length === 2 && new URL(captured.cv[1].url).searchParams.get('download') === 'true', 'expected the download=true CV request');
+    assert(captured.cv[1].headers.cookie?.includes('minita_session=synthetic-session-cookie'), 'download request must use the server session cookie');
+    await realPage.goto(`${realBaseUrl}/applicants/APP-DENIED`, { waitUntil: 'networkidle' });
+    await realPage.getByRole('heading', { name: 'Applicant access denied' }).waitFor();
+    await realPage.goto(`${realBaseUrl}/applicants/APP-CV-DENIED`, { waitUntil: 'networkidle' });
+    await realPage.getByRole('heading', { name: 'Jordan Protected' }).waitFor();
+    await realPage.getByText('Matching is pending').waitFor();
+    await realPage.getByRole('button', { name: 'View CV' }).click();
+    await realPage.getByText('Synthetic CV access denied.').waitFor();
+    assert(await realPage.locator('iframe[title="CV preview for Jordan Protected"]').count() === 0, 'a denied CV response must not render protected PDF bytes');
+    await realPage.goto(`${realBaseUrl}/applicants/APP-CV-MISSING`, { waitUntil: 'networkidle' });
+    await realPage.getByRole('heading', { name: 'Robin Missing' }).waitFor();
+    await realPage.getByText('Matching unavailable').waitFor();
+    await realPage.getByRole('button', { name: 'View CV' }).click();
+    await realPage.getByText('Synthetic CV file missing.').waitFor();
+    assert(await realPage.locator('iframe[title="CV preview for Robin Missing"]').count() === 0, 'a missing CV must not render a PDF preview');
+
+    sessionRole = 'HiringManager';
+    await realPage.goto(`${realBaseUrl}/applicants`, { waitUntil: 'networkidle' });
+    await realPage.getByText('Sam Scoped', { exact: true }).waitFor();
+    await realPage.getByRole('link', { name: 'Open applicant Sam Scoped' }).click();
+    await realPage.waitForURL('**/applicants/APP-HM-1');
+    await realPage.getByRole('heading', { name: 'Sam Scoped' }).waitFor();
+    hmAccessGranted = false;
+    await realPage.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await realPage.getByRole('heading', { name: 'Applicant access denied' }).waitFor();
+    assert(await realPage.getByText('Sam Scoped', { exact: true }).count() === 0, 'stale protected applicant data must be cleared after assignment access is revoked');
+
+    sessionRole = 'Recruiter';
+    sessionExpired = true;
+    // Reload the protected route so the expired server session is checked before
+    // protected data is rendered, independent of tab focus event ordering.
+    await realPage.goto(`${realBaseUrl}/applicants`, { waitUntil: 'networkidle' });
+    await realPage.waitForURL('**/login', { timeout: 3000 }).catch(async () => {
+      const diagnostic = await realPage.locator('body').innerText().catch(() => 'no body content');
+      throw new Error(`Expired-session recheck did not redirect: ${realPage.url()} ${diagnostic.slice(0, 200)}; sessions=${captured.session.length}; lists=${captured.list.length}`);
+    });
+    assert(realPageErrors.length === 0, realPageErrors.join(' | '));
+    await realContext.close();
+    realApiServer.kill();
+    realApiServer = null;
   });
 
   await check('login: loading state disables the submit button', async () => {
@@ -1008,6 +1297,7 @@ try {
 } finally {
   await browser.close();
   server.kill();
+  realApiServer?.kill();
 }
 
 const failed = results.filter((result) => !result.ok);

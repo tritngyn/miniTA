@@ -106,6 +106,38 @@ group that is not part of the backend criterion contract. Gallery data remains u
 mock jobs expose independent, contract-shaped rubric instances and do not share mutable gallery
 rubric records. Real API mode uses only the documented endpoints and never falls back to mocks.
 
+## Applicant inbox and detail — Applicant Review API Contract v3
+
+Product `/applicants` (SCR-04) and `/applicants/:applicationId` (SCR-17) use the typed
+`applicantReviewApi` and explicit synthetic mocks. The verified contract and implementation are on
+`origin/feature/gman-applicant-review` at backend commit `562a535`. It defines `GET
+/api/applications` with `q`, `jobId`, `status`, `sort`, `page`, and `pageSize`; detail uses `GET
+/api/applications/{applicationId}`. Both use the existing same-origin `minita_session` cookie. The
+frontend does not send role or staff identity; backend scope is authoritative. Responses map
+`matchState` and `matchScore`. Applicant Detail also reads `evidence`, displays a completed score
+of `0%` and handles an empty evidence array. The detailed criterion view is deferred.
+
+The private CV endpoints are `GET /api/applications/{applicationId}/cv` and
+`GET /api/applications/{applicationId}/cv?download=true`. The client checks the HTTP status before
+reading PDF bytes, sends `Accept: application/pdf` with same-origin credentials, uses the returned
+safe filename for downloads, and handles JSON denial/missing-file errors. Session expiry causes a
+session recheck; stale inbox/detail data is refreshed when the protected page becomes visible again.
+Hiring Managers see only their currently assigned jobs' Shortlisted applications; the backend
+rechecks scope on each list, detail, and CV request. Synthetic applicant data and CVs stay isolated
+from the gallery fixtures.
+
+The review client lives in `src/api/applicantReviewApi.ts`; this leaves `src/api/applications.ts`
+available for the separate anonymous Candidate submission client from #16. That separation avoids
+the same-path export collision between the staff review and public submission APIs. The current
+browser suite intercepts API requests to verify request construction, session cookie use, v3-shaped
+responses, Recruiter and Hiring Manager states, PDF bytes, download naming, and 401/403/404 errors.
+Backend contract v3 records the approved O-1/O-5/Q-A1/Q-A4/CL-01 decisions and its PostgreSQL test
+results.
+
+Matching-score sorting remains unavailable in real mode; the existing score-sort affordance is
+mock-only and the real scoring UI is deferred to PR-12. Notes, scorecard editing, and status mutation
+remain separate API milestones and are not linked from this product detail screen.
+
 ## Screens and scenarios
 
 | Route | Screen | Scenarios |
