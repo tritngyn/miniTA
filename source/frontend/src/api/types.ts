@@ -30,76 +30,6 @@ export interface ApiErrorResponse {
 export type JobStatus = 'Draft' | 'Published' | 'Closed';
 export type CriterionType = 'required_skill' | 'preferred_skill' | 'experience';
 
-export type ApplicationStatus = 'Applied' | 'Under Review' | 'Shortlisted' | 'Hired' | 'Rejected';
-export type MatchingStatus = 'Pending' | 'Completed' | 'Failed' | null;
-export type ApplicationSort = 'newest' | 'oldest' | 'match_score';
-
-export interface ApplicationListQuery {
-  q?: string;
-  jobId?: string;
-  status?: ApplicationStatus;
-  sort?: ApplicationSort;
-  page?: number;
-  pageSize?: number;
-}
-
-export interface ApplicantSummary {
-  id: string;
-  referenceCode: string;
-  fullName: string;
-  email: string;
-  jobId: string;
-  jobTitle: string;
-  status: ApplicationStatus;
-  submittedAt: string;
-  matchingStatus: MatchingStatus;
-  matchingScore: number | null;
-}
-
-export interface ApplicantListResponse {
-  items: ApplicantSummary[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
-
-export interface ApplicantAnswer {
-  questionId: string;
-  prompt: string;
-  answer: string;
-}
-
-export interface ApplicantCvMetadata {
-  filename: string;
-  sizeBytes: number;
-  url: string;
-}
-
-export interface ApplicantPermissions {
-  canViewCv: boolean;
-  canReadNotes: boolean;
-  canAddNote: boolean;
-  canSubmitScorecard: boolean;
-  canUpdateStatus: boolean;
-}
-
-export interface MatchingEvidence {
-  criterionId: string;
-  criterionName: string;
-  weight: string;
-  outcome: 'Matched' | 'Missing';
-  evidence: string | null;
-}
-
-export interface ApplicantDetail extends ApplicantSummary {
-  phone: string;
-  jobStatus: JobStatus;
-  answers: ApplicantAnswer[];
-  cv: ApplicantCvMetadata;
-  matchingEvidence: MatchingEvidence[];
-  permissions: ApplicantPermissions;
-}
-
 export interface ScreeningQuestionInput {
   id?: string;
   prompt: string;
@@ -222,15 +152,14 @@ export interface ScreeningAnswerInput {
   answer: string;
 }
 
-/** Multipart fields accepted by POST /api/public/jobs/{slug}/applications. */
-export interface ApplicationSubmissionFields {
+/** Candidate payload accepted by POST /api/public/jobs/{slug}/applications. */
+export interface ApplicationSubmissionRequest {
   fullName: string;
   email: string;
   phone: string;
   consent: boolean;
-  /** JSON-encoded ScreeningAnswerInput[] sent as the multipart `answers` field. */
-  answers: string;
-  cv: File[];
+  answers: ScreeningAnswerInput[];
+  cv: File;
 }
 
 export interface ApplicationSubmissionResponse {

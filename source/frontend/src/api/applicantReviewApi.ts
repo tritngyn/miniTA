@@ -2,11 +2,13 @@ import { API_BASE_PATH, API_MODE } from './config';
 import { ApiError, apiRequest } from './client';
 import type {
   ApiErrorResponse,
+  StaffUser,
+} from './types';
+import type {
   ApplicantDetail,
   ApplicantListResponse,
   ApplicationListQuery,
-  StaffUser,
-} from './types';
+} from './applicantReviewTypes';
 
 export interface ApplicantApiOptions {
   /** Used only by the explicit mock service; real authorization comes from the session cookie. */
@@ -74,7 +76,7 @@ async function responseError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, fallback);
 }
 
-export const applicationsApi = {
+export const applicantReviewApi = {
   async list(query: ApplicationListQuery = {}, options: ApplicantApiOptions = {}): Promise<ApplicantListResponse> {
     if (API_MODE === 'mock') {
       return (await getMockApplicantsApi()).list(query, options.mockUser ?? null);

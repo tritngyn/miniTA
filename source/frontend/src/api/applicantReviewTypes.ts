@@ -1,0 +1,76 @@
+import type { CriterionType, JobStatus } from './types';
+
+export type ApplicationStatus = 'Applied' | 'Under Review' | 'Shortlisted' | 'Hired' | 'Rejected';
+export type MatchState = 'Pending' | 'Completed' | 'Failed';
+export type ApplicationSort = 'newest' | 'oldest' | 'match_score';
+
+export interface ApplicationListQuery {
+  q?: string;
+  jobId?: string;
+  status?: ApplicationStatus;
+  sort?: ApplicationSort;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface ApplicantSummary {
+  id: string;
+  referenceCode: string;
+  fullName: string;
+  email: string;
+  jobId: string;
+  jobTitle: string;
+  status: ApplicationStatus;
+  submittedAt: string;
+  matchState: MatchState;
+  matchScore: number | null;
+}
+
+export interface ApplicantListResponse {
+  items: ApplicantSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface ApplicantAnswer {
+  questionId: string;
+  prompt: string;
+  answer: string;
+}
+
+export interface ApplicantCvMetadata {
+  filename: string;
+  sizeBytes: number;
+  url: string;
+}
+
+export interface ApplicantPermissions {
+  canViewCv: boolean;
+  canReadNotes: boolean;
+  canAddNote: boolean;
+  canSubmitScorecard: boolean;
+  canUpdateStatus: boolean;
+  allowedTransitions: ApplicationStatus[];
+}
+
+export interface MatchingEvidence {
+  criterionId: string;
+  criterionLabel: string;
+  criterionType: CriterionType;
+  weightPercent: number;
+  outcome: 'Matched' | 'Missing';
+  evidenceExcerpt: string | null;
+  evidenceNotFound: boolean;
+}
+
+export interface ApplicantDetail extends ApplicantSummary {
+  phone: string;
+  jobStatus: JobStatus;
+  answers: ApplicantAnswer[];
+  cv: ApplicantCvMetadata;
+  rubricId: string;
+  calculatedAt: string | null;
+  evidence: MatchingEvidence[];
+  permissions: ApplicantPermissions;
+}

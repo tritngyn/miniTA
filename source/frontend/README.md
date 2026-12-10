@@ -114,27 +114,37 @@ group that is not part of the backend criterion contract. Gallery data remains u
 mock jobs expose independent, contract-shaped rubric instances and do not share mutable gallery
 rubric records. Real API mode uses only the documented endpoints and never falls back to mocks.
 
-## Applicant inbox and detail — provisional API contract v1
+## Applicant inbox and detail — Applicant Review API Contract v3
 
-Product `/applicants` (SCR-04) and `/applicants/:applicationId` (SCR-17) use the typed applicant
-API and explicit synthetic mocks. The proposed contract source is
-`origin/feature/gman-applicant-review:docs/applicant-api-contract.md` (Applicant Review API Contract
-v1, commit `ea6c57d`); it is marked proposed and not team-approved. Real mode constructs same-origin
-requests for `GET /api/applications`, `GET /api/applications/{applicationId}`, and the protected
-binary CV routes, using the existing session cookie and no client-supplied role or user ID.
+Product `/applicants` (SCR-04) and `/applicants/:applicationId` (SCR-17) use the typed
+`applicantReviewApi` and explicit synthetic mocks. The verified contract and implementation are on
+`origin/feature/gman-applicant-review` at backend commit `562a535`. It defines `GET
+/api/applications` with `q`, `jobId`, `status`, `sort`, `page`, and `pageSize`; detail uses `GET
+/api/applications/{applicationId}`. Both use the existing same-origin `minita_session` cookie. The
+frontend does not send role or staff identity; backend scope is authoritative. Responses map
+`matchState` and `matchScore`. Applicant Detail also reads `evidence`, displays a completed score
+of `0%` and handles an empty evidence array. The detailed criterion view is deferred.
 
-The checked-out backend does not yet implement those read or CV endpoints. Its application router
-currently exposes only anonymous `POST /api/public/jobs/{slug}/applications`. The product inbox and
-detail therefore must not be described as verified against a running backend; real-mode request
-construction and error handling are tested with browser interception. Mock mode scopes Hiring
-Manager data to assigned, Shortlisted applications before filtering, sorting, pagination, or totals.
-Mock candidate records and PDFs are synthetic and isolated from the legacy gallery fixtures.
+The private CV endpoints are `GET /api/applications/{applicationId}/cv` and
+`GET /api/applications/{applicationId}/cv?download=true`. The client checks the HTTP status before
+reading PDF bytes, sends `Accept: application/pdf` with same-origin credentials, uses the returned
+safe filename for downloads, and handles JSON denial/missing-file errors. Session expiry causes a
+session recheck; stale inbox/detail data is refreshed when the protected page becomes visible again.
+Hiring Managers see only their currently assigned jobs' Shortlisted applications; the backend
+rechecks scope on each list, detail, and CV request. Synthetic applicant data and CVs stay isolated
+from the gallery fixtures.
 
-Matching status, score, and evidence fields remain provisional and require coordination with Triết.
-Matching-score sorting is disabled in real mode until the matching integration is confirmed. Hiring
-Manager filtering is also provisional under O-1. Internal notes, scorecard editing, and status
-mutation are not implemented by this PR; product detail does not link to their prototype screens.
-Status policy Q-A1, Closed-job mutation policy Q-A4, and contract alignment remain unresolved.
+The review client lives in `src/api/applicantReviewApi.ts`; this leaves `src/api/applications.ts`
+available for the separate anonymous Candidate submission client from #16. That separation avoids
+the same-path export collision between the staff review and public submission APIs. The current
+browser suite intercepts API requests to verify request construction, session cookie use, v3-shaped
+responses, Recruiter and Hiring Manager states, PDF bytes, download naming, and 401/403/404 errors.
+Backend contract v3 records the approved O-1/O-5/Q-A1/Q-A4/CL-01 decisions and its PostgreSQL test
+results.
+
+Matching-score sorting remains unavailable in real mode; the existing score-sort affordance is
+mock-only and the real scoring UI is deferred to PR-12. Notes, scorecard editing, and status mutation
+remain separate API milestones and are not linked from this product detail screen.
 
 ## Screens and scenarios
 

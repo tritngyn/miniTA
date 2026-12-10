@@ -3,9 +3,10 @@ import { Link as RouterLink, useParams } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
+import { API_MODE } from '../../api/config';
 import { ApiError } from '../../api/client';
-import { applicationsApi } from '../../api/applications';
-import type { ApplicantDetail as ApplicantDetailResponse } from '../../api/types';
+import { applicantReviewApi } from '../../api/applicantReviewApi';
+import type { ApplicantDetail as ApplicantDetailResponse } from '../../api/applicantReviewTypes';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
 import { HrShell } from '../../components/AppShell';
@@ -23,47 +24,51 @@ function errorTitle(error: unknown) {
 }
 
 function MatchingResult({ applicant }: { applicant: ApplicantDetailResponse }) {
-  if (applicant.matchingStatus === 'Pending') {
+  if (applicant.matchState === 'Pending') {
     return <Callout variant="info" role="status" title="Matching is pending">No completed matching score is available yet.</Callout>;
   }
-  if (applicant.matchingStatus === 'Failed') {
+  if (applicant.matchState === 'Failed') {
     return <Callout variant="warning" role="status" title="Matching unavailable">N/A</Callout>;
-  }
-  if (applicant.matchingStatus === null) {
-    return <Callout variant="info" role="status" title="Matching result unavailable">The matching result state is unknown.</Callout>;
   }
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-        <strong className="tabular" style={{ fontSize: 32 }}>{applicant.matchingScore === null ? 'Unavailable' : `${applicant.matchingScore}%`}</strong>
+        <strong className="tabular" style={{ fontSize: 32 }}>{applicant.matchScore === null ? 'Unavailable' : `${applicant.matchScore}%`}</strong>
         <span style={{ color: tokens.textSecondary }}>matching score</span>
       </div>
-      <p style={{ margin: '4px 0 16px', color: tokens.textMuted, fontSize: 13 }}>This score does not change the official application status.</p>
-      {applicant.matchingEvidence.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 10 }}>
-          {applicant.matchingEvidence.map((item) => (
-            <li key={item.criterionId}>
-              <strong>{item.criterionName}</strong> · {item.weight}% · {item.outcome}
-              <div style={{ color: tokens.textSecondary, fontSize: 13.5 }}>{item.evidence ?? 'No evidence text was returned.'}</div>
-            </li>
-          ))}
-        </ul>
-      ) : <p style={{ margin: 0, color: tokens.textSecondary }}>No matching evidence was returned.</p>}
+      {applicant.evidence.length === 0 ? (
+        <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>No criterion evidence was returned.</p>
+      ) : null}
+      <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>Matching supports human review. The application status is decided separately.</p>
     </>
   );
 }
 
 export function ProductApplicantDetail() {
   const { applicationId } = useParams<{ applicationId: string }>();
-  const { user } = useAuth();
+  const { user, refreshSession } = useAuth();
   const [applicant, setApplicant] = useState<ApplicantDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [cvBusy, setCvBusy] = useState<'view' | 'download' | null>(null);
   const [cvError, setCvError] = useState<unknown>(null);
   const [cvPreviewUrl, setCvPreviewUrl] = useState<string | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const refreshWhenVisible = () => setRefreshKey((current) => current + 1);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshWhenVisible();
+    };
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -82,10 +87,13 @@ export function ProductApplicantDetail() {
       setLoading(false);
       return () => { active = false; controller.abort(); };
     }
-    applicationsApi.get(applicationId, { mockUser: user, signal: controller.signal }).then((result) => {
+    applicantReviewApi.get(applicationId, { mockUser: user, signal: controller.signal }).then((result) => {
       if (active) setApplicant(result);
     }).catch((cause: unknown) => {
-      if (active) setLoadError(cause);
+      if (active) {
+        setLoadError(cause);
+        if (API_MODE === 'real' && cause instanceof ApiError && cause.status === 401) void refreshSession();
+      }
     }).finally(() => {
       if (active) setLoading(false);
     });
@@ -97,14 +105,14 @@ export function ProductApplicantDetail() {
         previewUrlRef.current = null;
       }
     };
-  }, [applicationId, retryKey, user?.id]);
+  }, [applicationId, retryKey, refreshKey, user?.id, refreshSession]);
 
   const requestCv = async (mode: 'view' | 'download') => {
     if (!applicationId || !applicant?.permissions.canViewCv || cvBusy) return;
     setCvBusy(mode);
     setCvError(null);
     try {
-      const result = await applicationsApi.getCv(applicationId, mode === 'download', { mockUser: user });
+      const result = await applicantReviewApi.getCv(applicationId, mode === 'download', { mockUser: user });
       const objectUrl = URL.createObjectURL(result.blob);
       if (mode === 'view') {
         if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
@@ -121,6 +129,7 @@ export function ProductApplicantDetail() {
       }
     } catch (cause) {
       setCvError(cause);
+      if (API_MODE === 'real' && cause instanceof ApiError && cause.status === 401) void refreshSession();
     } finally {
       setCvBusy(null);
     }

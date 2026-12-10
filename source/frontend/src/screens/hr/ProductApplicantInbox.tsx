@@ -11,10 +11,11 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined';
 import { API_MODE } from '../../api/config';
-import { applicationsApi } from '../../api/applications';
+import { applicantReviewApi } from '../../api/applicantReviewApi';
 import { jobsApi } from '../../api/jobs';
 import { ApiError } from '../../api/client';
-import type { ApplicationListQuery, ApplicationSort, ApplicationStatus, ApplicantListResponse, JobResponse } from '../../api/types';
+import type { ApplicationListQuery, ApplicationSort, ApplicationStatus, ApplicantListResponse } from '../../api/applicantReviewTypes';
+import type { JobResponse } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
 import { EmptyState } from '../../components/EmptyState';
@@ -34,16 +35,20 @@ function requestTitle(error: unknown) {
   return 'Could not load applicants';
 }
 
-function matchingLabel(status: ApplicantListResponse['items'][number]['matchingStatus'], score: number | null) {
-  if (status === 'Pending') return 'Pending';
-  if (status === 'Failed') return 'N/A';
-  if (status === 'Completed') return score !== null ? `${score}%` : 'Score unavailable';
-  return 'Unavailable';
+function matchingCell(status: ApplicantListResponse['items'][number]['matchState'], score: number | null) {
+  const scoreLabel = status === 'Completed' && score !== null ? `${score}%` : 'N/A';
+  return (
+    <>
+      <div className="tabular">{scoreLabel}</div>
+      <div style={{ marginTop: 2, fontSize: 12, color: tokens.textMuted }}>{status}</div>
+    </>
+  );
 }
 
 export function ProductApplicantInbox() {
-  const { user } = useAuth();
+  const { user, refreshSession } = useAuth();
   const [query, setQuery] = useState<ApplicationListQuery>({ sort: 'newest', page: 1, pageSize: 20 });
+  const [refreshKey, setRefreshKey] = useState(0);
   const [response, setResponse] = useState<ApplicantListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -51,20 +56,36 @@ export function ProductApplicantInbox() {
   const [jobsError, setJobsError] = useState<string | null>(null);
 
   useEffect(() => {
+    const refreshWhenVisible = () => setRefreshKey((current) => current + 1);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshWhenVisible();
+    };
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
     setResponse(null);
-    applicationsApi.list(query, { mockUser: user, signal: controller.signal }).then((result) => {
+    applicantReviewApi.list(query, { mockUser: user, signal: controller.signal }).then((result) => {
       if (active) setResponse(result);
     }).catch((cause: unknown) => {
-      if (active) setError(cause);
+      if (active) {
+        setError(cause);
+        if (API_MODE === 'real' && cause instanceof ApiError && cause.status === 401) void refreshSession();
+      }
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; controller.abort(); };
-  }, [query, user?.id]);
+  }, [query, user?.id, refreshKey, refreshSession]);
 
   useEffect(() => {
     let active = true;
@@ -79,7 +100,7 @@ export function ProductApplicantInbox() {
       if (active) setJobsError(cause instanceof Error ? cause.message : 'Job filters are unavailable.');
     });
     return () => { active = false; };
-  }, [user?.id]);
+  }, [user?.id, refreshKey]);
 
   const filtersActive = Boolean(query.q?.trim() || query.jobId || query.status);
   const pages = Math.max(1, Math.ceil((response?.total ?? 0) / (response?.pageSize ?? query.pageSize ?? 20)));
@@ -176,7 +197,7 @@ export function ProductApplicantInbox() {
                   <TableCell>{applicant.jobTitle}</TableCell>
                   <TableCell><StatusBadge status={applicant.status} /></TableCell>
                   <TableCell className="tabular">{formatShortDate(applicant.submittedAt)}</TableCell>
-                  <TableCell align="right" className="tabular">{matchingLabel(applicant.matchingStatus, applicant.matchingScore)}</TableCell>
+                  <TableCell align="right">{matchingCell(applicant.matchState, applicant.matchScore)}</TableCell>
                   <TableCell align="right"><RouterLink to={`/applicants/${encodeURIComponent(applicant.id)}`} aria-label={`Open applicant ${applicant.fullName}`}>Open</RouterLink></TableCell>
                 </TableRow>
               ))}

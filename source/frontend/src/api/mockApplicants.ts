@@ -2,12 +2,9 @@ import { ApiError } from './client';
 import { jobs } from '../data/fixtures';
 import type {
   ApiErrorResponse,
-  ApplicantDetail,
-  ApplicantListResponse,
-  ApplicationListQuery,
-  ApplicationStatus,
   StaffUser,
 } from './types';
+import type { ApplicantDetail, ApplicantListResponse, ApplicationListQuery, ApplicationStatus } from './applicantReviewTypes';
 import { mockApplicantDetails, mockApplicantJob } from './mockApplicantFixtures';
 
 const MOCK_USER_IDS = ['mock-recruiter-01', 'mock-hiring-manager-01', 'mock-hiring-manager-02'];
@@ -77,14 +74,26 @@ function validateListQuery(query: ApplicationListQuery) {
 }
 
 function applyPermissions(applicant: ApplicantDetail, user: StaffUser): ApplicantDetail {
+  const transitions: Record<ApplicationStatus, ApplicationStatus[]> = {
+    Applied: ['Under Review', 'Rejected'],
+    'Under Review': ['Shortlisted', 'Rejected'],
+    Shortlisted: ['Hired', 'Rejected'],
+    Hired: [],
+    Rejected: [],
+  };
+  const job = mockApplicantJob(applicant.jobId);
+  const allowedTransitions = user.role === 'Recruiter' && job && ['Published', 'Closed'].includes(job.status)
+    ? transitions[applicant.status]
+    : [];
   return structuredClone({
     ...applicant,
     permissions: {
       canViewCv: true,
-      canReadNotes: false,
-      canAddNote: false,
-      canSubmitScorecard: user.role === 'HiringManager' && applicant.status === 'Shortlisted',
-      canUpdateStatus: false,
+      canReadNotes: user.role === 'Recruiter',
+      canAddNote: user.role === 'Recruiter',
+      canSubmitScorecard: true,
+      canUpdateStatus: allowedTransitions.length > 0,
+      allowedTransitions,
     },
   });
 }
@@ -140,8 +149,8 @@ export const mockApplicantsApi = {
     const sorted = [...filtered].sort((left, right) => {
       if (sort === 'oldest') return left.submittedAt.localeCompare(right.submittedAt) || compareId(left, right);
       if (sort === 'match_score') {
-        const leftScore = left.matchingStatus === 'Completed' ? left.matchingScore : null;
-        const rightScore = right.matchingStatus === 'Completed' ? right.matchingScore : null;
+        const leftScore = left.matchState === 'Completed' ? left.matchScore : null;
+        const rightScore = right.matchState === 'Completed' ? right.matchScore : null;
         if (leftScore === null && rightScore !== null) return 1;
         if (rightScore === null && leftScore !== null) return -1;
         if (leftScore !== null && rightScore !== null && leftScore !== rightScore) return rightScore - leftScore;
@@ -160,8 +169,8 @@ export const mockApplicantsApi = {
         jobTitle: mockApplicantJob(applicant.jobId)?.title ?? applicant.jobId,
         status: applicant.status,
         submittedAt: applicant.submittedAt,
-        matchingStatus: applicant.matchingStatus,
-        matchingScore: applicant.matchingScore,
+        matchState: applicant.matchState,
+        matchScore: applicant.matchScore,
       })),
       total: sorted.length,
       page,
