@@ -1,4 +1,4 @@
-import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
+import { ScreenLink as RouterLink, useProductMode, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
 import { CandidateShell } from '../../components/AppShell';
 import { Callout } from '../../components/Callout';
@@ -9,6 +9,7 @@ import { tokens } from '../../theme';
 export function PublicJob() {
   const { jobs } = useDemo();
   const [searchParams] = useScreenSearchParams();
+  const productMode = useProductMode();
   const scenario = searchParams.get('state');
   const requestedJobId = searchParams.get('job');
 
@@ -18,6 +19,9 @@ export function PublicJob() {
     jobs.find((item) => item.status === 'Published') ??
     jobs[0];
   const closed = job.status !== 'Published';
+  const applyPath = productMode
+    ? `/public/jobs/${encodeURIComponent(job.publicPath.split('/').filter(Boolean).at(-1) ?? job.id)}/apply`
+    : `/screens/SCR-12?job=${encodeURIComponent(job.id)}`;
 
   return (
     <CandidateShell breadcrumb="Job description">
@@ -85,7 +89,7 @@ export function PublicJob() {
               Apply
             </Button>
           ) : (
-            <Button variant="contained" component={RouterLink} to={`/screens/SCR-12?job=${job.id}`}>
+            <Button variant="contained" component={RouterLink} to={applyPath}>
               Apply for this job
             </Button>
           )}
