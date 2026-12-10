@@ -334,6 +334,7 @@ export function ProductJobDetail() {
   const publishingRef = useRef(false);
   const [publishBlocker, setPublishBlocker] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishRefreshFailed, setPublishRefreshFailed] = useState(false);
   const [publishResult, setPublishResult] = useState<JobPublishResponse | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
@@ -352,6 +353,7 @@ export function ProductJobDetail() {
       if (!active) return;
       if (jobResult.status === 'fulfilled') {
         setJob(jobResult.value);
+        setPublishRefreshFailed(false);
         setSelectedManagers(jobResult.value.assignedManagers.map((manager) => manager.id));
       } else {
         setError(errorMessage(jobResult.reason));
@@ -399,22 +401,20 @@ export function ProductJobDetail() {
     }
   };
 
+  const canRequestPublish = job?.status === 'Draft' && job.id === jobId && !publishRefreshFailed;
+  const readinessBlocker = job?.status === 'Draft' ? publishReadinessMessage(job) : null;
+  const canConfirmPublish = canRequestPublish && !readinessBlocker;
+
   const requestPublish = () => {
-    if (!job || job.status !== 'Draft' || publishingRef.current) return;
+    if (!canRequestPublish || publishingRef.current) return;
     setPublishError(null);
-    setPublishBlocker(publishReadinessMessage(job));
-    if (publishReadinessMessage(job)) return;
+    setPublishBlocker(readinessBlocker);
+    if (readinessBlocker) return;
     setPublishDialogOpen(true);
   };
 
   const confirmPublish = async () => {
-    if (!job || publishingRef.current) return;
-    const blocker = publishReadinessMessage(job);
-    if (blocker) {
-      setPublishBlocker(blocker);
-      setPublishDialogOpen(false);
-      return;
-    }
+    if (!job || !canConfirmPublish || publishingRef.current) return;
     if (!csrfToken) {
       setPublishError('Your session is missing its CSRF token. Sign in again before publishing.');
       return;
@@ -435,16 +435,21 @@ export function ProductJobDetail() {
         ? 'Job published. The public job page is ready.'
         : 'Job published, but the API returned a public URL that does not match the product route. Contact the API owner.');
     } catch (cause) {
-      setPublishError(errorMessage(cause));
+      const message = errorMessage(cause);
       if (cause instanceof ApiError && cause.status === 409) {
-        // A stale page or repeat request must show the server's current lifecycle state.
         try {
           const current = await jobsApi.get(job.id);
+          const blocker = current.status === 'Draft' ? publishReadinessMessage(current) : null;
           setJob(current);
+          setPublishBlocker(blocker);
+          if (current.status !== 'Draft') setPublishDialogOpen(false);
         } catch {
-          // Keep the original publish conflict visible if refreshing also fails.
+          setPublishRefreshFailed(true);
+          setPublishError(`${message} Could not refresh the job. Reload this page to check its current status before trying again.`);
+          return;
         }
       }
+      setPublishError(message);
     } finally {
       publishingRef.current = false;
       setPublishing(false);
@@ -483,10 +488,10 @@ export function ProductJobDetail() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}><JobStatusBadge status={job.status} /><span style={{ color: tokens.textSecondary, fontSize: 13 }}>Last updated: {jobDetailDate(job)}</span></div>
               <h2 style={{ margin: '0 0 8px', fontSize: 17, fontWeight: 600 }}>Job description</h2>
               <p style={{ whiteSpace: 'pre-wrap', margin: 0, lineHeight: 1.7, color: tokens.textSecondary }}>{job.description}</p>
-              {job.status === 'Draft' ? <Button sx={{ mt: 2 }} variant="contained" onClick={requestPublish} disabled={publishing}>
+              {job.status === 'Draft' ? <Button sx={{ mt: 2 }} variant="contained" onClick={requestPublish} disabled={publishing || !canRequestPublish}>
                 {publishing ? 'Publishing…' : 'Publish job'}
               </Button> : null}
-              {publishBlocker ? (
+              {!publishDialogOpen && publishBlocker ? (
                 <div style={{ marginTop: 16 }}>
                   <Callout variant="warning" role="alert" title="Job is not ready to publish">{publishBlocker}</Callout>
                   <Button sx={{ mt: 1 }} size="small" component={RouterLink} to={publishBlocker.startsWith('Add a job title') ? editPath : `/jobs/${encodeURIComponent(job.id)}/rubric`}>
@@ -494,7 +499,7 @@ export function ProductJobDetail() {
                   </Button>
                 </div>
               ) : null}
-              {publishError ? <div style={{ marginTop: 16 }}><Callout variant="error" role="alert" title="Could not publish job">{publishError}</Callout></div> : null}
+              {!publishDialogOpen && publishError ? <div style={{ marginTop: 16 }}><Callout variant="error" role="alert" title="Could not publish job">{publishError}</Callout></div> : null}
               {publicPath ? (
                 <div style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${tokens.border}` }}>
                   <h3 style={{ margin: '0 0 8px', fontSize: 14, fontWeight: 600 }}>Public job link</h3>
@@ -589,10 +594,19 @@ export function ProductJobDetail() {
         title="Publish this job?"
         description={`“${job.title}” will become visible to Candidates at its public job link. The approved rubric will be frozen after publication.`}
         confirmLabel={publishing ? 'Publishing…' : 'Confirm publish'}
-        confirmDisabled={publishing}
+        confirmDisabled={publishing || !canConfirmPublish}
         onClose={() => { if (!publishingRef.current) setPublishDialogOpen(false); }}
         onConfirm={() => void confirmPublish()}
-      />
+      >
+        {publishError ? (
+          <Box sx={{ mt: 2 }}>
+            <Callout variant="error" role="alert" title="Could not publish job">
+              {publishError}
+              {publishBlocker ? <p style={{ margin: '8px 0 0' }}>{publishBlocker}</p> : null}
+            </Callout>
+          </Box>
+        ) : null}
+      </ConfirmDialog>
     </HrShell>
   );
 }

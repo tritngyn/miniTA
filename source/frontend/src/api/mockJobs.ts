@@ -18,6 +18,7 @@ declare global {
     __MINITA_MOCK_DELAY_MS__?: number;
     __MINITA_MOCK_CALLS__?: Record<string, number>;
     __MINITA_MOCK_FAILURES__?: Record<string, string>;
+    __MINITA_MOCK_PUBLISH_CONFLICT__?: Partial<Pick<JobResponse, 'status' | 'rubric'>>;
   }
 }
 
@@ -134,11 +135,22 @@ export const mockJobsApi = {
   },
 
   async get(jobId: string): Promise<JobResponse> {
+    await waitForMockResponse('get');
     return structuredClone(getRecord(jobId));
   },
 
   async publish(jobId: string): Promise<JobPublishResponse> {
-    const current = getRecord(jobId);
+    await waitForMockResponse('publish');
+    let current = getRecord(jobId);
+    const conflict = window.__MINITA_MOCK_PUBLISH_CONFLICT__;
+    if (conflict) {
+      delete window.__MINITA_MOCK_PUBLISH_CONFLICT__;
+      current = updatedCopy({ ...current, ...conflict });
+      records = records.map((job) => job.id === jobId ? current : job);
+      if (current.status === 'Draft') {
+        throw new ApiError(409, { code: 'CONFLICT', message: 'The job changed while publishing.' });
+      }
+    }
     if (current.status !== 'Draft') {
       throw new ApiError(409, { code: 'JOB_NOT_DRAFT', message: 'Only Draft jobs can be published.' });
     }

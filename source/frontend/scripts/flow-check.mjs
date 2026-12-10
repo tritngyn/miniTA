@@ -102,6 +102,41 @@ async function spaGo(route) {
   await page.waitForTimeout(200);
 }
 
+async function openApprovedDraft() {
+  await productLogin();
+  await spaGo('/jobs/JOB-PD/rubric');
+  await page.getByRole('button', { name: 'Add criterion' }).click();
+  await page.locator('#criterion-description-0').fill('Product design skills');
+  await page.locator('#criterion-weight-0').fill('100');
+  await page.getByRole('button', { name: 'Save rubric draft' }).click();
+  await page.getByRole('button', { name: 'Approve rubric' }).click();
+  await page.getByText('Rubric approved.').waitFor();
+  await page.getByRole('link', { name: 'Back to job' }).click();
+}
+
+async function submitPublishConflict(refreshedJob, refreshFails = false) {
+  await openApprovedDraft();
+  await page.getByRole('button', { name: 'Publish job' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Publish this job?' });
+  await page.evaluate(({ refreshedJob, refreshFails }) => Object.assign(window, {
+    __MINITA_MOCK_DELAY_MS__: 300,
+    __MINITA_MOCK_CALLS__: {},
+    __MINITA_MOCK_PUBLISH_CONFLICT__: refreshedJob,
+    __MINITA_MOCK_FAILURES__: refreshFails ? { get: 'Mock job reload failed.' } : {},
+  }), { refreshedJob, refreshFails });
+  await dialog.getByRole('button', { name: 'Confirm publish' }).evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  return dialog;
+}
+
+async function assertPublishCalls(expected) {
+  const calls = await page.evaluate(() => window.__MINITA_MOCK_CALLS__);
+  assert(calls.get === 1, 'expected one job reload after the 409');
+  assert(calls.publish === expected, `expected ${expected} publish request(s), received ${calls.publish}`);
+}
+
 try {
   await check('product auth: valid recruiter login opens protected dashboard; invalid password is rejected', async () => {
     await open('/login');
@@ -336,15 +371,7 @@ try {
   });
 
   await check('product publishing: valid approved rubric publishes once, copies the public URL and freezes rubric', async () => {
-    await productLogin();
-    await spaGo('/jobs/JOB-PD/rubric');
-    await page.getByRole('button', { name: 'Add criterion' }).click();
-    await page.locator('#criterion-description-0').fill('Product design skills');
-    await page.locator('#criterion-weight-0').fill('100');
-    await page.getByRole('button', { name: 'Save rubric draft' }).click();
-    await page.getByRole('button', { name: 'Approve rubric' }).click();
-    await page.getByText('Rubric approved.').waitFor();
-    await page.getByRole('link', { name: 'Back to job' }).click();
+    await openApprovedDraft();
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', {
         configurable: true,
@@ -364,6 +391,51 @@ try {
     await page.getByRole('link', { name: 'View rubric' }).click();
     assert(await page.locator('#criterion-description-0').isDisabled(), 'rubric criteria must be frozen after publication');
     assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'published rubric must not expose save');
+  });
+
+  for (const status of ['Published', 'Closed']) {
+    await check(`product publishing: 409 with ${status} job closes the dialog and shows the conflict`, async () => {
+      const dialog = await submitPublishConflict({ status });
+      await dialog.waitFor({ state: 'hidden' });
+      await page.getByText(status, { exact: true }).waitFor();
+      await page.getByRole('alert').filter({ hasText: 'Only Draft jobs can be published.' }).waitFor();
+      assert(await page.getByRole('button', { name: 'Publish job' }).count() === 0, 'refreshed job must no longer offer Publish');
+      await assertPublishCalls(1);
+    });
+  }
+
+  await check('product publishing: 409 with eligible Draft shows an inline conflict and allows an explicit retry', async () => {
+    const dialog = await submitPublishConflict({ status: 'Draft' });
+    await dialog.getByRole('alert').filter({ hasText: 'The job changed while publishing.' }).waitFor();
+    const confirm = dialog.getByRole('button', { name: 'Confirm publish' });
+    assert(await confirm.isEnabled(), 'refreshed eligible Draft should allow confirmation');
+    await assertPublishCalls(1);
+    await confirm.evaluate((button) => {
+      button.click();
+      button.click();
+    });
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByText('Job published. The public job page is ready.').waitFor();
+    await assertPublishCalls(2);
+  });
+
+  await check('product publishing: 409 with ineligible Draft disables confirmation', async () => {
+    const dialog = await submitPublishConflict({ rubric: null });
+    const alert = dialog.getByRole('alert').filter({ hasText: 'The job changed while publishing.' });
+    await alert.getByText('Create a rubric with at least one criterion before publishing.').waitFor();
+    assert(await dialog.getByRole('button', { name: 'Confirm publish' }).isDisabled(), 'refreshed ineligible Draft must block confirmation');
+    await assertPublishCalls(1);
+  });
+
+  await check('product publishing: failed 409 reload keeps the error inline and blocks stale confirmation', async () => {
+    const dialog = await submitPublishConflict({ status: 'Draft' }, true);
+    const alert = dialog.getByRole('alert').filter({ hasText: 'The job changed while publishing.' });
+    await alert.getByText(/Reload this page to check its current status/).waitFor();
+    assert(await dialog.getByRole('button', { name: 'Confirm publish' }).isDisabled(), 'a failed reload must block confirmation');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert(await page.getByRole('button', { name: 'Publish job' }).isDisabled(), 'closing the dialog must keep publishing blocked until the page reloads');
+    await assertPublishCalls(1);
   });
 
   await check('product publication: Hiring Manager cannot access the Recruiter publish action', async () => {
