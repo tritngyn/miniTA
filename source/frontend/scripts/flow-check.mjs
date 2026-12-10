@@ -42,6 +42,20 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function waitForServer(url) {
+  const startedAt = Date.now();
+  for (;;) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+    } catch {
+      /* wait */
+    }
+    if (Date.now() - startedAt > 30000) throw new Error(`Server did not start at ${url}`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
 // 72-hour boundary is pure fixture logic and can be checked without a browser.
 const link = { applicationId: 'test', token: 't', issuedAt: '2025-11-19T10:00:00.000Z', expiresAt: '2025-11-22T10:00:00.000Z' };
 await check('magic link: valid 1ms before 72h, expired exactly at 72h', async () => {
@@ -55,17 +69,7 @@ const server = spawn(
   [viteBin, 'preview', '--port', '4173', '--strictPort'],
   { cwd: appRoot, stdio: 'ignore' },
 );
-const startedAt = Date.now();
-for (;;) {
-  try {
-    const response = await fetch(baseUrl);
-    if (response.ok) break;
-  } catch {
-    /* wait */
-  }
-  if (Date.now() - startedAt > 30000) throw new Error('Preview server did not start');
-  await new Promise((resolve) => setTimeout(resolve, 250));
-}
+await waitForServer(baseUrl);
 
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' });
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -100,6 +104,88 @@ async function spaGo(route) {
     window.dispatchEvent(new PopStateEvent('popstate'));
   }, route);
   await page.waitForTimeout(200);
+}
+
+async function checkProductTracking() {
+  const realBaseUrl = 'http://127.0.0.1:4174';
+  const trackingPath = `${realBaseUrl}/candidate/tracking`;
+  const apiPath = `${realBaseUrl}/api/public/tracking/view`;
+  const realServer = spawn(
+    process.execPath,
+    [viteBin, '--host', '127.0.0.1', '--port', '4174', '--strictPort'],
+    { cwd: appRoot, stdio: 'ignore', env: { ...process.env, VITE_API_MODE: 'real' } },
+  );
+  const realContext = await browser.newContext();
+  try {
+    await waitForServer(realBaseUrl);
+    const trackingPage = await realContext.newPage();
+    const requests = [];
+    let reply;
+    await trackingPage.route('**/api/auth/session', (route) => route.fulfill({
+      status: 401, json: { code: 'UNAUTHORIZED', message: 'No staff session.' },
+    }));
+    await trackingPage.route(apiPath, async (route) => {
+      const request = route.request();
+      requests.push({ url: request.url(), method: request.method(), body: request.postDataJSON() });
+      await reply(route);
+    });
+
+    await check('candidate tracking: fragment token POST shows loading and real response fields without staff login', async () => {
+      const token = 'synthetic tracking+fixture';
+      let releaseResponse;
+      const pendingResponse = new Promise((resolve) => {
+        releaseResponse = resolve;
+      });
+      reply = async (route) => {
+        await pendingResponse;
+        await route.fulfill({ json: { referenceCode: 'APP-TRACKING-TEST', officialStatus: 'Shortlisted' } });
+      };
+      try {
+        await trackingPage.goto(`${trackingPath}#token=${encodeURIComponent(token)}`, { waitUntil: 'domcontentloaded' });
+        await trackingPage.getByRole('status').filter({ hasText: 'Loading application status' }).waitFor();
+      } finally {
+        releaseResponse();
+      }
+      await trackingPage.getByRole('heading', { name: 'APP-TRACKING-TEST' }).waitFor();
+      await trackingPage.getByText('Shortlisted', { exact: true }).waitFor();
+      assert(requests.length > 0 && requests.every((request) => request.url === apiPath && request.method === 'POST' && JSON.stringify(request.body) === JSON.stringify({ token })), 'tracking must send the fragment token only in a JSON POST');
+      assert(new URL(trackingPage.url()).search === '', 'tracking must keep the token out of the query string');
+      assert(await trackingPage.evaluate((value) => !Object.entries(localStorage).flat().some((entry) => entry.includes(value)), token), 'tracking must keep the token out of localStorage');
+    });
+
+    await check('candidate tracking: missing fragment token shows email guidance without calling the API', async () => {
+      const previousCalls = requests.length;
+      await trackingPage.goto(trackingPath, { waitUntil: 'networkidle' });
+      await trackingPage.getByText('Open the tracking link from your email', { exact: true }).waitFor();
+      assert(requests.length === previousCalls, 'tracking should not send a request without a token');
+      assert(await trackingPage.getByRole('heading', { name: 'Official status' }).count() === 0, 'missing tokens should not display a fixture or previous status');
+    });
+
+    for (const [status, code, heading] of [
+      [404, 'INVALID_TRACKING_LINK', 'This status link is not valid'],
+      [410, 'TRACKING_LINK_EXPIRED', 'This status link has expired'],
+    ]) {
+      await check(`candidate tracking: HTTP ${status} displays the matching SCR-16 message`, async () => {
+        reply = (route) => route.fulfill({ status, json: { code, message: heading } });
+        await trackingPage.goto(`${trackingPath}#token=synthetic-${status}`);
+        await trackingPage.getByRole('heading', { name: heading, exact: true }).waitFor();
+        assert(await trackingPage.getByRole('button', { name: 'Send a new link' }).count() === 0, 'public tracking must not expose the gallery recovery form');
+        assert(await trackingPage.getByRole('heading', { name: 'Official status' }).count() === 0, 'unavailable links should not display a fixture or previous status');
+      });
+    }
+
+    await check('candidate tracking: network failure has its own message and a retry', async () => {
+      reply = (route) => route.abort('failed');
+      await trackingPage.goto(`${trackingPath}#token=synthetic-network`);
+      await trackingPage.getByRole('alert').filter({ hasText: 'Check your internet connection and try again.' }).waitFor();
+      reply = (route) => route.fulfill({ json: { referenceCode: 'APP-TRACKING-RETRY', officialStatus: 'Applied' } });
+      await trackingPage.getByRole('button', { name: 'Try again' }).click();
+      await trackingPage.getByRole('heading', { name: 'APP-TRACKING-RETRY' }).waitFor();
+    });
+  } finally {
+    await realContext.close();
+    realServer.kill();
+  }
 }
 
 try {
@@ -603,6 +689,8 @@ try {
     await page.getByText('Application status', { exact: true }).first().waitFor();
     assert(new URL(page.url()).pathname === '/candidate/tracking', 'candidate tracking route should remain open');
   });
+
+  await checkProductTracking();
 
   await check('login: loading state disables the submit button', async () => {
     await open('/screens/SCR-01?state=loading');
