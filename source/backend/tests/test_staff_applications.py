@@ -1266,3 +1266,252 @@ def test_status_update_atomic_rollback(
         ).all()
 
         assert history == []
+
+
+def test_status_history_persists_after_reload(client, review_data):
+    d = review_data
+    headers = login(client, "recruiter@minita.local")
+    path = f"{BASE}/{d.app_ids[0]}"
+
+    res = client.get(path + "/status-history")
+    assert res.status_code == 200, res.text
+    assert res.json() == {"items": []}
+
+    transitions = [
+        ("Applied", "Under Review"),
+        ("Under Review", "Shortlisted"),
+    ]
+
+    for previous, target in transitions:
+        res = client.patch(
+            path + "/status",
+            headers=headers,
+            json={
+                "expectedStatus": previous,
+                "status": target,
+                "confirmed": True,
+            },
+        )
+        assert res.status_code == 200, res.text
+
+    with TestClient(app) as reloaded:
+        login(reloaded, "recruiter@minita.local")
+        res = reloaded.get(path + "/status-history")
+        assert res.status_code == 200, res.text
+        items = res.json()["items"]
+
+        assert len(items) == 2
+        assert [
+            (item["fromStatus"], item["toStatus"])
+            for item in items
+        ] == list(reversed(transitions))
+
+        with SessionLocal() as db:
+            actor = db.scalar(
+                select(StaffUser).where(
+                    StaffUser.email == "recruiter@minita.local"
+                )
+            )
+            for item in items:
+                assert item["changedBy"] == actor.id
+                assert item["changedByName"] == actor.full_name
+                assert item["id"]
+                assert item["changedAt"]
+
+            assert db.get(Application, d.app_ids[0]).status == "Shortlisted"
+            history = db.scalars(
+                select(StatusChange).where(
+                    StatusChange.application_id == d.app_ids[0]
+                )
+            ).all()
+            assert len(history) == 2
+
+        assert reloaded.get(
+            path + "/status-history"
+        ).json()["items"] == items
+
+
+def test_status_history_hm_scope_and_revocation(client, review_data):
+    d = review_data
+    headers = login(client, "recruiter@minita.local")
+    path = f"{BASE}/{d.app_ids[0]}"
+
+    for previous, target in [
+        ("Applied", "Under Review"),
+        ("Under Review", "Shortlisted"),
+    ]:
+        res = client.patch(
+            path + "/status",
+            headers=headers,
+            json={
+                "expectedStatus": previous,
+                "status": target,
+                "confirmed": True,
+            },
+        )
+        assert res.status_code == 200, res.text
+
+    with TestClient(app) as hm:
+        login(hm, "hm.backend@minita.local")
+
+        res = hm.get(path + "/status-history")
+        assert res.status_code == 200, res.text
+        assert len(res.json()["items"]) == 2
+
+        assert_error(
+            hm.get(f"{BASE}/{d.app_ids[3]}/status-history"),
+            403,
+            "FORBIDDEN",
+        )
+
+        res = client.patch(
+            path + "/status",
+            headers=headers,
+            json={
+                "expectedStatus": "Shortlisted",
+                "status": "Hired",
+                "confirmed": True,
+            },
+        )
+        assert res.status_code == 200, res.text
+
+        assert_error(
+            hm.get(path + "/status-history"),
+            403,
+            "FORBIDDEN",
+        )
+
+
+def test_status_history_hm_denied_non_shortlisted(client, review_data):
+    login(client, "hm.backend@minita.local")
+    assert_error(
+        client.get(
+            f"{BASE}/{review_data.app_ids[0]}/status-history"
+        ),
+        403,
+        "FORBIDDEN",
+    )
+
+
+def test_status_history_anonymous_denied(client, review_data):
+    assert_error(
+        client.get(
+            f"{BASE}/{review_data.app_ids[0]}/status-history"
+        ),
+        401,
+        "UNAUTHORIZED",
+    )
+
+
+def test_status_history_missing_application(client, review_data):
+    login(client, "recruiter@minita.local")
+    assert_error(
+        client.get(
+            f"{BASE}/missing-{review_data.tag}/status-history"
+        ),
+        404,
+        "APPLICATION_NOT_FOUND",
+    )
+
+
+@pytest.mark.parametrize("role", ["recruiter", "hm"])
+def test_status_history_closed_job(client, review_data, role):
+    d = review_data
+
+    with SessionLocal.begin() as db:
+        job = db.get(Job, d.job_a)
+        job.status = "Closed"
+        job.closed_at = datetime.now(timezone.utc)
+
+    login(
+        client,
+        "recruiter@minita.local"
+        if role == "recruiter"
+        else "hm.backend@minita.local",
+    )
+
+    res = client.get(
+        f"{BASE}/{d.app_ids[1]}/status-history"
+    )
+    assert res.status_code == 200, res.text
+    assert res.json() == {"items": []}
+
+
+def test_status_history_expired_session(client, review_data):
+    login(client, "recruiter@minita.local")
+    token = client.cookies.get("minita_session")
+
+    with SessionLocal.begin() as db:
+        session = db.scalar(
+            select(StaffSession).where(
+                StaffSession.token_hash == hash_token(token)
+            )
+        )
+        session.expires_at = (
+            datetime.now(timezone.utc) - timedelta(minutes=1)
+        )
+
+    assert_error(
+        client.get(
+            f"{BASE}/{review_data.app_ids[0]}/status-history"
+        ),
+        401,
+        "SESSION_EXPIRED",
+    )
+
+
+def test_status_history_reassignment_revokes_access(client, review_data):
+    d = review_data
+    headers = login(client, "recruiter@minita.local")
+    path = f"{BASE}/{d.app_ids[1]}/status-history"
+
+    with TestClient(app) as old_hm, TestClient(app) as new_hm:
+        login(old_hm, "hm.backend@minita.local")
+        login(new_hm, d.hm2_email)
+
+        assert old_hm.get(path).status_code == 200
+        assert_error(new_hm.get(path), 403, "FORBIDDEN")
+
+        res = client.put(
+            f"/api/jobs/{d.job_a}/assignments",
+            headers=headers,
+            json={"hiringManagerIds": ["usr_hm_02"]},
+        )
+        assert res.status_code == 200, res.text
+
+        assert_error(old_hm.get(path), 403, "FORBIDDEN")
+        assert new_hm.get(path).status_code == 200
+
+
+def test_status_history_after_closed_job_transition(client, review_data):
+    d = review_data
+    headers = login(client, "recruiter@minita.local")
+    path = f"{BASE}/{d.app_ids[0]}"
+
+    with SessionLocal.begin() as db:
+        job = db.get(Job, d.job_a)
+        job.status = "Closed"
+        job.closed_at = datetime.now(timezone.utc)
+
+    res = client.patch(
+        path + "/status",
+        headers=headers,
+        json={
+            "expectedStatus": "Applied",
+            "status": "Under Review",
+            "confirmed": True,
+        },
+    )
+    assert res.status_code == 200, res.text
+
+    res = client.get(path + "/status-history")
+    assert res.status_code == 200, res.text
+
+    items = res.json()["items"]
+    assert len(items) == 1
+    assert items[0]["fromStatus"] == "Applied"
+    assert items[0]["toStatus"] == "Under Review"
+
+    with SessionLocal() as db:
+        assert db.get(Job, d.job_a).status == "Closed"
+        assert db.get(Application, d.app_ids[0]).status == "Under Review"

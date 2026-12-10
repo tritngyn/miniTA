@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.applications.models import (
     Application,
     MatchResult,
+    StatusChange,
 )
 from app.applications.permissions import (
     application_scope,
@@ -28,6 +29,8 @@ from app.applications.staff_schemas import (
     CvMetadataOut,
     MatchState,
     ScreeningAnswerOut,
+    StatusHistoryItemOut,
+    StatusHistoryOut,
 )
 from app.auth.dependencies import (
     AuthContext,
@@ -38,7 +41,7 @@ from app.applications.status_policy import get_allowed_transitions
 from app.applications.status_service import update_application_status
 from app.db import get_db
 from app.errors import AppError
-from app.jobs.models import Job
+from app.jobs.models import Job, StaffUser
 
 
 router = APIRouter(
@@ -425,4 +428,60 @@ def patch_application_status(
         auth=auth,
         application_id=application_id,
         payload=payload,
+    )
+
+
+
+@router.get(
+    "/{application_id}/status-history",
+    response_model=StatusHistoryOut,
+    status_code=200,
+)
+def get_application_status_history(
+    application_id: str,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> StatusHistoryOut:
+    """Return persisted status history within the current staff scope."""
+
+    application = require_application_access(
+        db=db,
+        auth=auth,
+        application_id=application_id,
+    )
+
+    stmt = (
+        select(StatusChange, StaffUser.full_name)
+        .join(
+            StaffUser,
+            StaffUser.id == StatusChange.changed_by,
+        )
+        .where(
+            StatusChange.application_id == application.id,
+            application_scope(auth),
+        )
+        .join(
+            Application,
+            Application.id == StatusChange.application_id,
+        )
+        .order_by(
+            StatusChange.changed_at.desc(),
+            StatusChange.id.desc(),
+        )
+    )
+
+    rows = db.execute(stmt).all()
+
+    return StatusHistoryOut(
+        items=[
+            StatusHistoryItemOut(
+                id=history.id,
+                from_status=history.from_status,
+                to_status=history.to_status,
+                changed_by=history.changed_by,
+                changed_by_name=actor_name,
+                changed_at=history.changed_at,
+            )
+            for history, actor_name in rows
+        ]
     )

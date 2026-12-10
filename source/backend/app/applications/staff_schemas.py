@@ -224,3 +224,32 @@ class ApplicationStatusUpdateOut(BaseModel):
 
     id: str
     status: ApplicationStatus
+
+
+class StatusHistoryItemOut(BaseModel):
+    """A persisted official application status transition."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    from_status: ApplicationStatus = Field(
+        serialization_alias="fromStatus"
+    )
+    to_status: ApplicationStatus = Field(
+        serialization_alias="toStatus"
+    )
+    changed_by: str = Field(
+        serialization_alias="changedBy"
+    )
+    changed_by_name: str = Field(
+        serialization_alias="changedByName"
+    )
+    changed_at: datetime = Field(
+        serialization_alias="changedAt"
+    )
+
+
+class StatusHistoryOut(BaseModel):
+    """Status history visible to an authorized staff reviewer."""
+
+    items: list[StatusHistoryItemOut]

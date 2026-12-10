@@ -1,6 +1,6 @@
-# miniTA PA5 — Applicant Review API Contract v3
+# miniTA PA5 — Applicant Review API Contract v4
 
-**Status:** Backend implementation verified locally on PostgreSQL; frontend integration and Candidate Tracking smoke testing remain pending. Full backend regression: 101 passed on 9 December 2026.
+**Status:** Backend implementation verified locally on PostgreSQL; frontend integration and Candidate Tracking smoke testing remain pending. Full backend regression: 111 passed on 10 December 2026.
 **Backend:** Phùng Gia Mẫn · **Frontend coordination:** Tống Vân Anh  
 **Basis:** PA4 test cases TC-01–05, TC-13, TC-16–18 and TC-20; approved decisions O-1, O-5, Q-A1, Q-A4 and CL-01; backend implementation on feature/gman-applicant-review.
 
@@ -21,15 +21,18 @@
 | GET | /api/applications/{applicationId} | Recruiter / scoped HM | M2 |
 | GET | /api/applications/{applicationId}/cv | Recruiter / scoped HM | M3 |
 | PATCH | /api/applications/{applicationId}/status | Recruiter only | M3; implemented and locally tested |
+| GET | /api/applications/{applicationId}/status-history | Recruiter / scoped HM | PR-10 integration; implemented and locally tested |
 
 ## 3. Authorization
 
 - Recruiter: read all applications in current workspace (current schema is single-workspace).
-- HiringManager: application must belong to a currently assigned job AND currently be Shortlisted. Apply the condition in database queries before search, ordering, pagination and counts. Recheck on every detail/CV request; no stale assignment from session or client. Unknown staff roles denied.
+- HiringManager: application must belong to a currently assigned job AND currently be Shortlisted. Apply the condition in database queries before search, ordering, pagination and counts. Recheck on every detail/CV/history request; no stale assignment from session or client. Unknown staff roles denied.
 - Existing applications of Closed jobs remain readable within the same scope. No automatic change in application status.
 - Anonymous and candidate tracking tokens cannot authenticate staff APIs. Under O-5, Candidate Tracking exposes submitted information and official status only. Original CV access is restricted to authorized staff.
 - HM cannot read or write internal notes or change official status. Notes and scorecards have separate owner contracts; this base detail response does not return them for either role.
 - Under approved O-1, HM search, filtering, sorting, counts and pagination operate strictly within assigned Shortlisted applications.
+
+- Status history read access: Recruiters and Hiring Managers within their existing application scope, confirmed by Triet on 10 December 2026. Hiring Managers remain unable to update official status. Candidate and anonymous access is denied.
 
 ## 4. Applicant Inbox
 
@@ -270,7 +273,7 @@ Hired and Rejected are terminal. Skipped, backward and same-status transitions a
 
 Use `permissions.canUpdateStatus` and `permissions.allowedTransitions` from Applicant Detail. Do not hard-code an independent transition policy.
 
-Reload list and detail after success. On HTTP 409, refresh the application before another attempt.
+Reload list, detail and status history after success. On HTTP 409, refresh the application before another attempt.
 
 Candidate Tracking must expose the updated official status through the existing valid tracking link. Integrated smoke testing remains pending.
 
@@ -289,7 +292,79 @@ export interface ApplicationStatusUpdateResponse {
 }
 ```
 
-## 8. Error mapping
+## 8. Status history
+
+`GET /api/applications/{applicationId}/status-history`
+
+### Authorization
+
+- Recruiter: read history for applications in the current workspace.
+- Hiring Manager: read only when the application belongs to a currently assigned job and is currently Shortlisted.
+- Recheck authorization on every request, including after reassignment or status changes.
+- Published and Closed job applications remain readable within the same scope.
+- Requires a valid staff session cookie. No CSRF header is required for GET.
+- Candidate tracking tokens do not grant access to this endpoint.
+
+### Successful response — HTTP 200
+
+Fictional example:
+
+```json
+{
+  "items": [
+    {
+      "id": "history_demo_001",
+      "fromStatus": "Applied",
+      "toStatus": "Under Review",
+      "changedBy": "usr_demo_recruiter",
+      "changedByName": "Demo Recruiter",
+      "changedAt": "2026-12-10T14:00:00Z"
+    }
+  ]
+}
+```
+
+- Returns persisted official status transitions only.
+- History is ordered by changedAt descending, then ID descending as a deterministic tie-breaker.
+- An application without transitions returns `{"items": []}`.
+- changedByName is resolved from the current staff account name, not a historical name snapshot.
+- Reading history does not modify application status or create history events.
+- No raw token, credentials, internal notes or storage keys are returned.
+
+### Errors
+
+- 401 UNAUTHORIZED / SESSION_EXPIRED: missing or invalid staff session.
+- 403 FORBIDDEN: application outside the current staff scope.
+- 404 APPLICATION_NOT_FOUND: unknown application ID.
+
+### Frontend integration
+
+- Fetch history when opening or reloading Applicant Detail.
+- Refresh history after a successful official status update.
+- Display previous status, new status, actor name and timestamp.
+- Render an empty history state when items is empty.
+- On authorization failure, do not retain or display previously loaded protected history.
+- Hiring Managers may view history within scope even though canUpdateStatus is false.
+- Do not generate fake history events from local frontend state.
+
+### TypeScript
+
+```ts
+export interface StatusHistoryItem {
+  id: string;
+  fromStatus: ApplicationStatus;
+  toStatus: ApplicationStatus;
+  changedBy: string;
+  changedByName: string;
+  changedAt: string;
+}
+
+export interface StatusHistoryResponse {
+  items: StatusHistoryItem[];
+}
+```
+
+## 9. Error mapping
 
 | HTTP | Code | Condition |
 |---|---|---|
@@ -306,7 +381,7 @@ export interface ApplicationStatusUpdateResponse {
 
 Resource-specific codes follow the current backend implementation. Denied requests must not return protected business data. Log denied access as required by TC-04/05, without CV content or tokens.
 
-## 9. Acceptance and dependencies
+## 10. Acceptance and dependencies
 
 - TC-01/02: staff sessions and direct anonymous/Candidate denial; existing auth tests plus protected endpoints.
 - TC-03/04/05: permitted/denied detail and CV, current assignment, Shortlisted restriction, reassignment without login, no note/status privilege for HM. Scorecard and note owners cover their separate APIs.
@@ -314,12 +389,13 @@ Resource-specific codes follow the current backend implementation. Denied reques
 - TC-16/17: matching states/evidence, original CV still available, no automated status changes; coordinate matching owner.
 - TC-18: Recruiter list, name/email, combined filters, newest/oldest/score sort, empty state, no business writes.
 - TC-20: valid and invalid transitions, explicit confirmation, stale status, Recruiter-only mutation, Closed-job support, concurrent requests and simulated atomic rollback verified locally. Frontend Cancel and integrated acceptance remain pending.
+- Status history API: persisted history readback, actor metadata, empty history, Recruiter/scoped HM access, anonymous and expired-session denial, missing application, reassignment and status-based revocation, and Closed-job support verified locally.
 - Published/Closed assignment reassignment and history are integrated in the current backend baseline.
 - Notes and human scorecard integration remain under their respective owner contracts.
 
-## 10. Local verification evidence
+## 11. Local verification evidence
 
-Date: 9 December 2026.
+Date: 10 December 2026.
 
 Environment: Docker Compose `minita-gman-test`, PostgreSQL, Python 3.12, pytest 8.4.2.
 
@@ -336,9 +412,10 @@ Migration: `0007_status_changes` successfully applied.
 | Hiring Manager access revocation | 2 |
 | Concurrent status updates | 1 |
 | Simulated atomic rollback | 1 |
-| Total | 101 |
+| Status history API tests | 10 |
+| Total | 111 |
 
-Full regression result: **101 passed, 9 warnings in 3.64s**.
+Full regression result: **111 passed, 9 warnings in 5.49s**.
 
 The warnings are dependency deprecation warnings.
 This result is a backend test pass rate, not code coverage or full PA4 acceptance.
