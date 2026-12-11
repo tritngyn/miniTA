@@ -11,7 +11,7 @@ import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import { ApiError } from '../../api/client';
 import { jobsApi } from '../../api/jobs';
-import type { CriterionType, JobResponse, RubricCriterionInput, ScreeningQuestionInput } from '../../api/types';
+import type { CriterionType, JobResponse, RubricCriterionInput, RubricCriterionResponse, ScreeningQuestionInput } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
 import { Field } from '../../components/FormField';
@@ -38,6 +38,9 @@ interface QuestionDraft {
 }
 
 const newCriterion = (): CriterionDraft => ({ name: '', criterionType: 'required_skill', weight: '', minMonths: '' });
+const toCriterionDraft = ({ id, name, criterionType, weight, minMonths }: RubricCriterionInput | RubricCriterionResponse): CriterionDraft => ({
+  id, name, criterionType, weight: String(weight), minMonths: minMonths == null ? '' : String(minMonths),
+});
 const toCents = (value: string): number | null => {
   const normalized = value.trim();
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
@@ -47,7 +50,7 @@ const toCents = (value: string): number | null => {
 };
 const messageFor = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed. Try again.';
 
-export function ProductRubricBuilder() {
+export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriterionInput[] }) {
   const [searchParams] = useScreenSearchParams();
   const jobId = searchParams.get('job');
   const validationScenario = searchParams.get('state') === 'error';
@@ -76,11 +79,10 @@ export function ProductRubricBuilder() {
     }
     jobsApi.get(jobId).then((result) => {
       if (!active) return;
+      const proposal = result.status === 'Draft' ? aiCriteria : undefined;
       setJob(result);
-      setCriteria((result.rubric?.criteria ?? []).map((criterion) => ({
-        id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
-        weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
-      })));
+      setCriteria((proposal ?? result.rubric?.criteria ?? []).map(toCriterionDraft));
+      setRubricDirty(Boolean(proposal));
       setQuestions(result.screeningQuestions.map((question) => ({
         id: question.id, prompt: question.prompt, isRequired: question.isRequired, displayOrder: question.displayOrder,
       })));
@@ -88,7 +90,7 @@ export function ProductRubricBuilder() {
       if (active) setError(messageFor(cause));
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [jobId]);
+  }, [aiCriteria, jobId]);
 
   const totalCents = useMemo(() => criteria.reduce((sum, criterion) => sum + (toCents(criterion.weight) ?? 0), 0), [criteria]);
   const totalWeight = (totalCents / 100).toFixed(2).replace(/\.00$/, '');
@@ -134,10 +136,7 @@ export function ProductRubricBuilder() {
     try {
       const updated = await jobsApi.updateRubric(job.id, { criteria: body }, csrfToken);
       setJob(updated);
-      setCriteria((updated.rubric?.criteria ?? []).map((criterion) => ({
-        id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
-        weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
-      })));
+      setCriteria((updated.rubric?.criteria ?? []).map(toCriterionDraft));
       setRubricDirty(false);
       setNotice(approved ? 'Rubric changes saved. Approval is required again before this rubric can be used.' : 'Rubric draft saved. Approve it explicitly when the weights total exactly 100%.');
     } catch (cause) {
@@ -188,7 +187,11 @@ export function ProductRubricBuilder() {
 
   return (
     <HrShell breadcrumb={<span><RouterLink to="/jobs">Job postings</RouterLink> / <RouterLink to={`/jobs/${encodeURIComponent(job.id)}`}>{job.title}</RouterLink> / Rubric</span>}>
-      <PageHeader title="Manual rubric builder" description="Define job-specific evaluation criteria, weights and candidate screening questions." actions={<Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>Back to job</Button>} />
+      <PageHeader
+        title={aiCriteria ? 'Review AI rubric draft' : 'Manual rubric builder'}
+        description={aiCriteria ? `Review the proposed criteria for ${job.title}. Save the draft and approve it when the weights total exactly 100%.` : 'Define job-specific evaluation criteria, weights and candidate screening questions.'}
+        actions={<Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>Back to job</Button>}
+      />
       <div style={{ marginBottom: 20, display: 'flex', gap: 12, alignItems: 'center' }}><JobStatusBadge status={job.status} /><span style={{ color: tokens.textSecondary, fontSize: 14 }}>{job.rubric?.status ?? 'No rubric saved'}</span></div>
       {error ? <div style={{ marginBottom: 16 }}><Callout variant="error" role="alert" title="Could not save changes">{error}</Callout></div> : null}
       {notice ? <div style={{ marginBottom: 16 }}><Callout variant="success" role="status">{notice}</Callout></div> : null}
@@ -228,7 +231,7 @@ export function ProductRubricBuilder() {
         </Surface>
       </Section>
 
-      <Section title="Candidate screening questions" description="These questions are job application fields, separate from rubric scoring criteria." id="screening-questions">
+      {!aiCriteria ? <Section title="Candidate screening questions" description="These questions are job application fields, separate from rubric scoring criteria." id="screening-questions">
         <Surface>
           {questions.length === 0 ? <p style={{ marginTop: 0, color: tokens.textSecondary }}>No screening questions added.</p> : null}
           <div style={{ display: 'grid', gap: 16 }}>
@@ -245,7 +248,7 @@ export function ProductRubricBuilder() {
             <Button variant="contained" onClick={() => void saveQuestions()} disabled={savingQuestions}>{savingQuestions ? 'Saving…' : 'Save questions'}</Button>
           </div> : null}
         </Surface>
-      </Section>
+      </Section> : null}
     </HrShell>
   );
 }
