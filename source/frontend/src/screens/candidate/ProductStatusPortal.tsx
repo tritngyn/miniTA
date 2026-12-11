@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link as RouterLink, useLocation } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import { ApiError } from '../../api/client';
 import { trackingApi } from '../../api/tracking';
@@ -73,6 +73,7 @@ export function ProductStatusPortal() {
         <Callout variant="info" title="Open the tracking link from your email">
           Use the link in your application status email to see your current status.
         </Callout>
+        <Button component={RouterLink} to="/candidate/tracking/unavailable" variant="outlined" sx={{ mt: 2 }}>Recover your tracking link</Button>
       </TrackingLayout>
     );
   }

@@ -8,13 +8,14 @@ import { Callout } from '../../components/Callout';
 import { Surface } from '../../components/Surface';
 import { useDemo } from '../../data/store';
 import { tokens } from '../../theme';
+import { TrackingRecovery } from './TrackingRecovery';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 type LinkReason = 'invalid' | 'expired';
 
 function LinkUnavailableLayout({ reason, description, children }: {
-  reason: LinkReason;
+  reason: LinkReason | null;
   description: string;
   children: ReactNode;
 }) {
@@ -22,7 +23,7 @@ function LinkUnavailableLayout({ reason, description, children }: {
     <CandidateShell breadcrumb="Status link">
       <div style={{ maxWidth: 560 }}>
         <h1 style={{ margin: 0, fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>
-          {reason === 'invalid' ? 'This status link is not valid' : 'This status link has expired'}
+          {reason === 'invalid' ? 'This status link is not valid' : reason === 'expired' ? 'This status link has expired' : 'Recover your tracking link'}
         </h1>
         <p style={{ margin: '8px 0 18px', fontSize: 15, lineHeight: 1.6, color: tokens.textSecondary }}>
           {description}
@@ -35,15 +36,17 @@ function LinkUnavailableLayout({ reason, description, children }: {
 
 export function ProductLinkUnavailable({ reason }: { reason?: LinkReason }) {
   const [searchParams] = useScreenSearchParams();
-  const linkReason = reason ?? (searchParams.get('state') === 'invalid' ? 'invalid' : 'expired');
+  const state = searchParams.get('state');
+  const linkReason = reason ?? (state === 'invalid' || state === 'expired' ? state : null);
   const description = linkReason === 'invalid'
     ? 'The link may be incomplete or was replaced by a newer one.'
-    : 'Status links stay valid for 72 hours.';
+    : linkReason === 'expired' ? 'Status links stay valid for 72 hours.' : 'Use your application reference code and email address to request a verification code.';
   return (
     <LinkUnavailableLayout reason={linkReason} description={description}>
       <Callout variant="info" title="Your application is unaffected">
         If you received a more recent status email, open the link in that email.
       </Callout>
+      <TrackingRecovery />
     </LinkUnavailableLayout>
   );
 }
