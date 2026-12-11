@@ -162,3 +162,74 @@ Review and close remaining gaps before release acceptance.
 - [ ] Complete positive and negative protected-action coverage.
 - [ ] Review integrated module and browser test coverage.
 - [ ] Obtain final team review for the M4 baseline.
+
+## 10. Acceptance criteria traceability
+
+Source: PA2, Section 5.4.
+
+Fxx/Sx denotes a feature and scenario reference in PA2,
+not an official acceptance criterion ID.
+
+The mappings below identify related requirements and tests.
+PA4 and confirmed team decisions govern expected behavior
+where earlier PA2 descriptions are inconsistent.
+
+| AC reference | Scenario | Related FR | Related TC |
+|---|---|---|---|
+| F01/S1 | Recruiter login | FR-01, FR-02 | TC-01 |
+| F01/S2 | Session timeout | FR-01, FR-02 | TC-02 |
+| F01/S3 | Hiring Manager login | FR-01, FR-02, FR-03 | TC-01, TC-03, TC-04, TC-05 |
+| F01/S4 | Unauthorized access | FR-02, FR-03 | TC-01, TC-05 |
+| F02/S1 | Publishing | FR-05, FR-07 | TC-12 |
+| F02/S2 | Publishing without rubric | FR-05 | TC-12 |
+| F02/S3 | Maximum JD length | FR-04 | TC-11 |
+| F02/S4 | Closing | FR-06, FR-13 | TC-13, TC-20 |
+| F03/S1 | AI draft and approval | FR-08, FR-10, FR-11 | TC-14 |
+| F03/S2 | AI failure | FR-09, FR-12 | TC-15 |
+| F03/S3 | Weights validation | FR-08, FR-11 | TC-14, TC-15 |
+| F04/S1 | Application submission | FR-13, FR-14, FR-15, FR-17 | TC-06 |
+| F04/S2 | Invalid file | FR-15, FR-16 | TC-07 |
+| F04/S3 | File size limit | FR-16 | TC-07 |
+| F04/S4 | Duplicate application | FR-17 | TC-08 |
+| F05/S1 | Valid link access | FR-19, FR-20 | TC-09 |
+| F05/S2 | Expired link | FR-18, FR-20 | TC-09 |
+| F05/S3 | Link expiry edge | FR-20 | TC-09 |
+| F06/S1 | Successful extraction | FR-21, FR-22, FR-23 | TC-16 |
+| F06/S2 | Unreadable PDF | FR-16, FR-21, FR-24, FR-25 | TC-07, TC-17 |
+| F06/S3 | Zero match | FR-22, FR-23 | TC-16 |
+| F07/S1 | Status update | FR-31 | TC-20 |
+| F07/S2 | Incomplete scorecard | FR-30, FR-31 | TC-03, TC-20 |
+| F07/S3 | Minimum ratings validated | FR-30, FR-31 | TC-03, TC-20 |
+| F08/S1 | Dashboard loading | FR-32, FR-33, FR-34 | TC-25 |
+| F08/S2 | Empty state | FR-32, FR-33, FR-34 | TC-25 |
+| F08/S3 | Dashboard timeout | FR-32, FR-33, FR-34 | TC-25 |
+
+### 10.1 Reconciliation with confirmed decisions
+
+- F01/S3: Hiring Managers may submit authorized scorecards
+  for currently Shortlisted applications in assigned jobs.
+  Official status changes and internal notes remain restricted.
+- F02/S4: Closing blocks new applications and republication,
+  but authorized review of existing applications continues.
+- F04/S2 and F04/S3: Use the exact 5,000,000-byte CV limit
+  and the approved PDF validation rules.
+- F06/S2: Reject unsupported scanned or image-only PDFs at
+  upload. Verify downstream extraction failure separately.
+  Neither failure changes official status automatically.
+- F07/S1-S3: Scorecard submission and official status changes
+  are independent actions. An incomplete scorecard blocks
+  scorecard submission, not an otherwise valid status update.
+- F08: Preserve PA4 priorities: FR-32 is Should;
+  FR-33 and FR-34 are Could.
+
+### 10.2 Coverage boundaries
+
+PA2 acceptance scenarios are not exhaustive. Requirements
+without direct scenario references remain covered by the
+PA4 mappings in Sections 3 and 4.
+
+Additional PA4 variants, confirmed decisions and NFR
+verification criteria remain applicable.
+
+This cross-reference does not constitute execution evidence
+or confirmation that every acceptance criterion has passed.
