@@ -12,7 +12,8 @@ import { JobDetail } from './screens/hr/JobDetail';
 import { AiDraftInput } from './screens/hr/AiDraftInput';
 import { ApplicationSubmitted } from './screens/candidate/ApplicationSubmitted';
 import { StatusPortal } from './screens/candidate/StatusPortal';
-import { LinkUnavailable } from './screens/candidate/LinkUnavailable';
+import { LinkUnavailable, ProductLinkUnavailable } from './screens/candidate/LinkUnavailable';
+import { ProductStatusPortal } from './screens/candidate/ProductStatusPortal';
 import { PublicJob } from './screens/candidate/PublicJob';
 import { ApplicantDetail } from './screens/hr/ApplicantDetail';
 import { InternalNotes } from './screens/hr/InternalNotes';
@@ -23,6 +24,7 @@ import { HomePage } from './screens/public/HomePage';
 import { aiDraftForFrontend } from './data/fixtures';
 import { ProtectedRoute, useProductMode, useScreenSearchParams } from './routing';
 import type { StaffRole } from './api/types';
+import { API_MODE } from './api/config';
 import { ProductJobDetail, ProductJobForm, ProductJobList } from './screens/hr/JobManagementScreens';
 import { ProductRubricBuilder } from './screens/hr/ProductRubricBuilder';
 
@@ -63,9 +65,9 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-14':
       return <ApplicationSubmitted />;
     case 'SCR-15':
-      return <StatusPortal />;
+      return productMode && API_MODE === 'real' ? <ProductStatusPortal /> : <StatusPortal />;
     case 'SCR-16':
-      return <LinkUnavailable />;
+      return productMode && API_MODE === 'real' ? <ProductLinkUnavailable /> : <LinkUnavailable />;
     case 'SCR-17':
       return <ApplicantDetail />;
     case 'SCR-18':

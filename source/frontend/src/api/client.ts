@@ -41,6 +41,11 @@ function isFormData(value: unknown): value is FormData {
 }
 
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const { data } = await apiRequestWithStatus<T>(path, options);
+  return data;
+}
+
+export async function apiRequestWithStatus<T>(path: string, options: ApiRequestOptions = {}): Promise<{ status: number; data: T }> {
   const endpoint = `${API_BASE_PATH}/${path.replace(/^\/+/, '')}`;
   const method = options.method ?? 'GET';
   const headers = new Headers({ Accept: 'application/json' });
@@ -93,9 +98,9 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     throw new ApiError(response.status, errorBody);
   }
 
-  if (response.status === 204 || !responseText) return undefined as T;
+  if (response.status === 204 || !responseText) return { status: response.status, data: undefined as T };
   if (payload === undefined) {
     throw new ApiError(502, { code: 'INVALID_RESPONSE', message: 'The API returned an unreadable response.' });
   }
-  return payload as T;
+  return { status: response.status, data: payload as T };
 }
