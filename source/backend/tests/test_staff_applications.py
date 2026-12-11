@@ -1515,3 +1515,42 @@ def test_status_history_after_closed_job_transition(client, review_data):
     with SessionLocal() as db:
         assert db.get(Job, d.job_a).status == "Closed"
         assert db.get(Application, d.app_ids[0]).status == "Under Review"
+
+
+@pytest.mark.parametrize(
+    "app_index,current_status,target_status",
+    [
+        (0, "Applied", "Under Review"),
+        (3, "Shortlisted", "Hired"),
+    ],
+    ids=["non-shortlisted", "unassigned-job"],
+)
+def test_out_of_scope_hm_cannot_update_status(
+    client, review_data, app_index, current_status, target_status
+):
+    app_id = review_data.app_ids[app_index]
+    headers = login(client, "hm.backend@minita.local")
+
+    res = client.patch(
+        f"{BASE}/{app_id}/status",
+        headers=headers,
+        json={
+            "expectedStatus": current_status,
+            "status": target_status,
+            "confirmed": True,
+        },
+    )
+
+    assert_error(res, 403, "FORBIDDEN")
+
+    with SessionLocal() as db:
+        application = db.get(Application, app_id)
+        assert application.status == current_status
+
+        history = db.scalars(
+            select(StatusChange).where(
+                StatusChange.application_id == app_id
+            )
+        ).all()
+
+        assert history == []

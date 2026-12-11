@@ -249,7 +249,7 @@ Shortlisted application status.
 | CV preview | Allow | Allow | Deny | Deny | Local tests |
 | CV download | Allow | Allow | Deny | Deny | Local tests |
 | Matching evidence | Allow | Allow | Deny | Deny via detail | Local tests |
-| Status update | Allow valid transition | Deny | Deny | Deny | Local tests; explicit out-of-scope HM variant pending review |
+| Status update | Allow valid transition | Deny | Deny | Deny | Local tests including out-of-scope HM denial |
 | Status history | Allow | Allow | Deny | Deny | Local tests |
 | Internal notes | Allow | Deny | Deny | Deny | Pending integration |
 | Scorecard | Allow | Allow | Deny | Deny | Pending integration |
@@ -278,11 +278,27 @@ Shortlisted application status.
 
 - Integrate shared application scope with scorecard and notes.
 - Verify positive and negative access for their protected endpoints.
-- Review explicit out-of-scope HM status mutation coverage.
-- Verify Candidate tracking tokens cannot authorize staff APIs.
+- Repeat out-of-scope HM status mutation tests on the integrated build.
+- Repeat Candidate token isolation tests on the integrated build.
 - Verify matching evidence on the integrated worker build.
 - Repeat authorization regression on the integrated release build.
 - Verify frontend action visibility and direct API enforcement.
 
 Existing local regression evidence is recorded under EV-08.
 This review does not represent a new test execution.
+
+
+### 11.3 Additional authorization regression
+
+Date: 2026-12-11.
+
+- test_out_of_scope_hm_cannot_update_status:
+  Two variants passed (non-Shortlisted and unassigned job).
+  Both preserve application status and status history.
+- test_candidate_tracking_token_cannot_authorize_staff_api:
+  Passed. Valid Candidate tracking token cannot authorize
+  staff endpoints or mutate official application status.
+- Full backend regression: 114 passed, 9 warnings, 4.81s.
+- Environment: Local Docker and PostgreSQL test database.
+- Evidence reference: EV-12 (pending recording).
+- Integrated build and browser acceptance remain pending.
