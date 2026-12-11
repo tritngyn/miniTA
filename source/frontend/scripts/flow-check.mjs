@@ -11,7 +11,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { magicLinkState } from '../src/data/fixtures.ts';
+import { jobs as fixtureJobs, magicLinkState } from '../src/data/fixtures.ts';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const viteBin = [
@@ -42,6 +42,19 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function waitForServer(url) {
+  const startedAt = Date.now();
+  for (;;) {
+    try {
+      if ((await fetch(url)).ok) return;
+    } catch {
+      /* wait */
+    }
+    if (Date.now() - startedAt > 30000) throw new Error(`Server did not start at ${url}`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
 // 72-hour boundary is pure fixture logic and can be checked without a browser.
 const link = { applicationId: 'test', token: 't', issuedAt: '2025-11-19T10:00:00.000Z', expiresAt: '2025-11-22T10:00:00.000Z' };
 await check('magic link: valid 1ms before 72h, expired exactly at 72h', async () => {
@@ -55,17 +68,7 @@ const server = spawn(
   [viteBin, 'preview', '--port', '4173', '--strictPort'],
   { cwd: appRoot, stdio: 'ignore' },
 );
-const startedAt = Date.now();
-for (;;) {
-  try {
-    const response = await fetch(baseUrl);
-    if (response.ok) break;
-  } catch {
-    /* wait */
-  }
-  if (Date.now() - startedAt > 30000) throw new Error('Preview server did not start');
-  await new Promise((resolve) => setTimeout(resolve, 250));
-}
+await waitForServer(baseUrl);
 
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' });
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -100,6 +103,13 @@ async function spaGo(route) {
     window.dispatchEvent(new PopStateEvent('popstate'));
   }, route);
   await page.waitForTimeout(200);
+}
+
+async function rubricMutationCounts() {
+  return page.evaluate(() => ({
+    saves: window.__MINITA_MOCK_CALLS__?.updateRubric ?? 0,
+    approvals: window.__MINITA_MOCK_CALLS__?.approveRubric ?? 0,
+  }));
 }
 
 try {
@@ -360,6 +370,159 @@ try {
     await productLogin();
     await spaGo('/jobs/JOB-PD/rubric?state=error');
     await page.getByText('Correct invalid weights and make the total exactly 100% before approval.').waitFor();
+  });
+
+  await check('product AI rubric: job JD and unsaved proposal lead to an explicit save and separate approval', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD');
+    await page.evaluate(() => { window.__MINITA_MOCK_CALLS__ = {}; });
+    const openAi = page.getByRole('link', { name: 'Draft rubric with AI' });
+    await openAi.click();
+    await page.waitForURL('**/jobs/JOB-PD/rubric/ai');
+    await page.locator('#ai-jd-input').waitFor();
+    assert(await page.locator('#ai-jd-input').inputValue() === fixtureJobs.find(({ id }) => id === 'JOB-PD').description, 'SCR-10 must load the JD of the routed job');
+    await page.getByRole('button', { name: 'Generate draft' }).click();
+    await page.waitForURL('**/jobs/JOB-PD/rubric/ai/review');
+    await page.getByRole('heading', { name: 'Review AI rubric draft' }).waitFor();
+    assert(await page.locator('#criterion-description-0').inputValue() === 'JavaScript', 'first proposed criterion should be JavaScript');
+    assert(await page.locator('#criterion-weight-0').inputValue() === '70', 'JavaScript should have weight 70');
+    assert(await page.locator('#criterion-description-1').inputValue() === 'Frontend experience', 'second proposed criterion should be Frontend experience');
+    assert(await page.locator('#criterion-weight-1').inputValue() === '30', 'Frontend experience should have weight 30');
+    assert(await page.locator('#criterion-months-1').inputValue() === '36', 'Frontend experience should require 36 months');
+    await page.getByText('No rubric saved', { exact: true }).waitFor();
+    assert(await page.getByRole('button', { name: 'Approve rubric', exact: true }).isDisabled(), 'an unsaved proposal must block approval');
+    await page.locator('#criterion-months-1').fill('42');
+    const beforeSaving = await rubricMutationCounts();
+    assert(beforeSaving.saves === 0 && beforeSaving.approvals === 0, 'Generate, Review and editing must not mutate the rubric');
+
+    const save = page.getByRole('button', { name: 'Save rubric draft' });
+    await page.locator('#criterion-weight-1').fill('0');
+    assert(await save.isDisabled(), 'zero weight must block saving');
+    await page.locator('#criterion-weight-1').fill('29');
+    await save.click();
+    await page.getByText('Rubric draft saved.', { exact: false }).waitFor();
+    const approve = page.getByRole('button', { name: 'Approve rubric', exact: true });
+    assert(await approve.isDisabled(), 'a saved rubric with a total of 99% must block approval');
+    await page.locator('#criterion-weight-1').fill('30');
+    assert(await approve.isDisabled(), 'approval must wait for the corrected weights to be saved');
+    await save.click();
+    await page.waitForFunction(() => window.__MINITA_MOCK_CALLS__?.updateRubric === 2);
+    await page.getByText('Rubric draft saved.', { exact: false }).waitFor();
+    const afterSaving = await rubricMutationCounts();
+    assert(afterSaving.saves === 2 && afterSaving.approvals === 0, 'saving a draft must not approve it');
+    await approve.click();
+    await page.getByText('Rubric approved.', { exact: true }).waitFor();
+    const afterApproval = await rubricMutationCounts();
+    assert(afterApproval.saves === 2 && afterApproval.approvals === 1, 'only the explicit Approve action may approve the rubric');
+    await spaGo('/jobs/JOB-PD/rubric');
+    await page.getByRole('heading', { name: 'Manual rubric builder' }).waitFor();
+    assert(await page.locator('#criterion-months-1').inputValue() === '42', 'the manual editor must show the saved change for the same job');
+    await page.getByRole('button', { name: 'Approved', exact: true }).waitFor();
+  });
+
+  for (const [scenario, message] of [
+    ['invalid', 'The AI response did not match the required rubric format.'],
+    ['timeout', 'The assistant did not respond (timeout after 10 seconds).'],
+  ]) {
+    await check(`product AI rubric: ${scenario} stays on SCR-10 and can open the same job in the manual editor`, async () => {
+      await productLogin();
+      await spaGo(`/jobs/JOB-PD/rubric/ai?state=${scenario}`);
+      await page.locator('#ai-jd-input').waitFor();
+      await page.evaluate(() => { window.__MINITA_MOCK_CALLS__ = {}; });
+      const started = Date.now();
+      await page.getByRole('button', { name: 'Generate draft' }).click();
+      if (scenario === 'timeout') await page.getByRole('button', { name: 'Generating draft…' }).waitFor();
+      await page.getByRole('alert').filter({ hasText: message }).waitFor({ timeout: 15000 });
+      if (scenario === 'timeout') assert(Date.now() - started >= 10000, 'timeout must wait for 10 seconds');
+      assert(new URL(page.url()).pathname === '/jobs/JOB-PD/rubric/ai', 'failed generation must not open Review');
+      await page.getByRole('link', { name: 'Create manually' }).click();
+      await page.waitForURL('**/jobs/JOB-PD/rubric');
+      await page.getByRole('heading', { name: 'Manual rubric builder' }).waitFor();
+      await page.getByText('No rubric saved', { exact: true }).waitFor();
+      const calls = await rubricMutationCounts();
+      assert(calls.saves === 0 && calls.approvals === 0, 'failed generation and switching to manual must not mutate the rubric');
+    });
+  }
+
+  await check('product AI rubric: Published and Closed jobs cannot generate a draft', async () => {
+    await productLogin();
+    for (const jobId of ['JOB-UIX', 'JOB-PMM']) {
+      await spaGo(`/jobs/${jobId}`);
+      await page.getByRole('heading', { name: 'Job description' }).waitFor();
+      assert(await page.getByRole('link', { name: 'Draft rubric with AI' }).count() === 0, 'read-only jobs should hide AI entry');
+      await spaGo(`/jobs/${jobId}/rubric/ai`);
+      await page.getByText('Rubrics are read-only after publication or closure.').waitFor();
+      assert(await page.getByRole('button', { name: 'Generate draft' }).count() === 0, 'direct AI links should block generation for read-only jobs');
+    }
+  });
+
+  await check('product AI rubric: real mode has a manual fallback, with separate CSRF-protected save and approval', async () => {
+    const realBaseUrl = 'http://127.0.0.1:4174';
+    const realServer = spawn(process.execPath, [viteBin, '--host', '127.0.0.1', '--port', '4174', '--strictPort'], {
+      cwd: appRoot, stdio: 'ignore', env: { ...process.env, VITE_API_MODE: 'real' },
+    });
+    const realContext = await browser.newContext();
+    try {
+      await waitForServer(realBaseUrl);
+      const realPage = await realContext.newPage();
+      const path = '/jobs/job-ai-real/rubric';
+      let job = { id: 'job-ai-real', title: 'Synthetic AI Rubric Job', status: 'Draft', description: 'Synthetic job description.', screeningQuestions: [], rubric: null };
+      const writes = [];
+      const unexpected = [];
+      await realPage.route((url) => url.origin === realBaseUrl && url.pathname.startsWith('/api/'), async (route) => {
+        const request = route.request();
+        const pathname = new URL(request.url()).pathname;
+        const method = request.method();
+        if (pathname === '/api/auth/session' && method === 'GET') {
+          await route.fulfill({ json: { user: { id: 'test-recruiter', name: 'Test Recruiter', email: 'recruiter@example.test', role: 'Recruiter' }, csrfToken: 'rubric-csrf-fixture' } });
+          return;
+        }
+        if (pathname === '/api/jobs/job-ai-real' && method === 'GET') {
+          await route.fulfill({ json: job });
+          return;
+        }
+        if (pathname === `/api${path}` && method === 'PUT') {
+          const body = request.postDataJSON();
+          writes.push({ method, pathname, body, csrf: request.headers()['x-csrf-token'] });
+          job = { ...job, rubric: { id: 'rubric-test', approvedAt: null, status: 'Draft', criteria: body.criteria.map((criterion) => ({ ...criterion, id: 'criterion-test', minMonths: null })) } };
+          await route.fulfill({ json: job });
+          return;
+        }
+        if (pathname === `/api${path}/approve` && method === 'POST') {
+          writes.push({ method, pathname, csrf: request.headers()['x-csrf-token'] });
+          job = { ...job, rubric: { ...job.rubric, status: 'Approved' } };
+          await route.fulfill({ json: job });
+          return;
+        }
+        unexpected.push(`${method} ${pathname}`);
+        await route.abort();
+      });
+      await realPage.goto(`${realBaseUrl}${path}/ai`);
+      await realPage.getByText('AI rubric generation is not available yet.').waitFor();
+      await realPage.locator('#ai-jd-input').waitFor();
+      assert(await realPage.locator('#ai-jd-input').inputValue() === job.description, 'real mode should read the routed JD');
+      assert(await realPage.getByRole('button', { name: 'Generate draft' }).count() === 0, 'real mode must not offer fake AI generation');
+      await realPage.goto(`${realBaseUrl}${path}/ai/review`);
+      await realPage.getByText('AI rubric generation is not available yet.').waitFor();
+      await realPage.getByRole('link', { name: 'Create manually' }).click();
+      await realPage.waitForURL(`${realBaseUrl}${path}`);
+      await realPage.getByRole('button', { name: 'Add criterion' }).click();
+      await realPage.locator('#criterion-description-0').fill('Manual JavaScript');
+      await realPage.locator('#criterion-weight-0').fill('100');
+      assert(writes.length === 0, 'real AI pages and unsaved edits must not write a rubric');
+      await realPage.getByRole('button', { name: 'Save rubric draft' }).click();
+      await realPage.getByText('Rubric draft saved.', { exact: false }).waitFor();
+      const expectedBody = { criteria: [{ name: 'Manual JavaScript', criterionType: 'required_skill', weight: '100', displayOrder: 1 }] };
+      assert(writes.length === 1 && writes[0].method === 'PUT' && writes[0].pathname === `/api${path}` && JSON.stringify(writes[0].body) === JSON.stringify(expectedBody), 'Save must PUT only criteria for this job');
+      await realPage.getByRole('button', { name: 'Approve rubric', exact: true }).click();
+      await realPage.getByText('Rubric approved.', { exact: true }).waitFor();
+      assert(writes.length === 2 && writes[1].method === 'POST' && writes[1].pathname === `/api${path}/approve`, 'Approve must send a separate POST for this job');
+      assert(writes.every(({ csrf }) => csrf === 'rubric-csrf-fixture'), 'both writes must use the CSRF token from the session');
+      assert(unexpected.length === 0, `unexpected real-mode API requests: ${unexpected.join(', ')}`);
+    } finally {
+      await realContext.close();
+      realServer.kill();
+    }
   });
 
   await check('product rubric: approved Draft edits reset to Draft and require re-approval', async () => {

@@ -10,6 +10,7 @@ import { JobForm } from './screens/hr/JobForm';
 import { JobList } from './screens/hr/JobList';
 import { JobDetail } from './screens/hr/JobDetail';
 import { AiDraftInput } from './screens/hr/AiDraftInput';
+import { ProductAiDraftInput, ProductAiRubricReview } from './screens/hr/ProductAiRubric';
 import { ApplicationSubmitted } from './screens/candidate/ApplicationSubmitted';
 import { StatusPortal } from './screens/candidate/StatusPortal';
 import { LinkUnavailable } from './screens/candidate/LinkUnavailable';
@@ -48,14 +49,18 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
       return productMode ? <ProductJobDetail key={searchParams.get('job')} /> : <JobDetail />;
     case 'SCR-08':
       return productMode
-        ? <ProductRubricBuilder />
+        ? <ProductRubricBuilder key={searchParams.get('job')} />
         : searchParams.get('state') === 'error' ? <RubricBuilder forceState="error" /> : <RubricBuilder />;
     case 'SCR-09':
-      return productMode ? <ProductRubricBuilder /> : <RubricBuilder forceState="error" />;
+      return productMode ? <ProductRubricBuilder key={searchParams.get('job')} /> : <RubricBuilder forceState="error" />;
     case 'SCR-10':
-      return <AiDraftInput />;
+      return productMode
+        ? <ProductAiDraftInput key={JSON.stringify([searchParams.get('job'), searchParams.get('state')])} />
+        : <AiDraftInput />;
     case 'SCR-11':
-      return <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
+      return productMode
+        ? <ProductAiRubricReview />
+        : <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
     case 'SCR-12':
       return searchParams.get('state') === 'error' ? <ApplicationForm forceError /> : <ApplicationForm />;
     case 'SCR-13':

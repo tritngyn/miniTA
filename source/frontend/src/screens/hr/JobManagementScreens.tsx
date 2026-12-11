@@ -406,6 +406,11 @@ export function ProductJobDetail() {
                 <p style={{ margin: 0, color: tokens.textSecondary }}>No rubric has been created for this job.</p>
                 {job.status === 'Draft' ? <Button sx={{ mt: 1.5 }} size="small" variant="outlined" component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}/rubric`}>Create rubric</Button> : null}
               </>}
+              {job.status === 'Draft' ? (
+                <Button sx={{ mt: 1.5, ml: 1 }} size="small" variant="outlined" component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}/rubric/ai`}>
+                  Draft rubric with AI
+                </Button>
+              ) : null}
             </Surface>
           </Section>
         </div>
