@@ -233,3 +233,56 @@ verification criteria remain applicable.
 
 This cross-reference does not constitute execution evidence
 or confirmation that every acceptance criterion has passed.
+
+## 11. Protected-action verification matrix
+
+Reference build: d3c74e7.
+Test source: source/backend/tests/test_staff_applications.py.
+
+HM scope requires both current job assignment and
+Shortlisted application status.
+
+| Action | Recruiter | In-scope HM | Out-of-scope HM | Anonymous / expired | Coverage |
+|---|---|---|---|---|---|
+| Inbox | Allow | Scoped results | Exclude unauthorized records | Deny | Local tests |
+| Detail | Allow | Allow | Deny | Deny | Local tests |
+| CV preview | Allow | Allow | Deny | Deny | Local tests |
+| CV download | Allow | Allow | Deny | Deny | Local tests |
+| Matching evidence | Allow | Allow | Deny | Deny via detail | Local tests |
+| Status update | Allow valid transition | Deny | Deny | Deny | Local tests; explicit out-of-scope HM variant pending review |
+| Status history | Allow | Allow | Deny | Deny | Local tests |
+| Internal notes | Allow | Deny | Deny | Deny | Pending integration |
+| Scorecard | Allow | Allow | Deny | Deny | Pending integration |
+
+### 11.1 Reviewed test coverage
+
+| Test function | Verified assertion scope |
+|---|---|
+| test_anonymous_denied | Anonymous inbox, detail and CV denial |
+| test_expired_session_denied | Expired session denial |
+| test_hm_scope_before_count_and_pagination | Scope before count and pagination |
+| test_detail_and_cv | Authorized detail, preview and download |
+| test_hm_denied_wrong_job_or_status | Wrong assignment and non-Shortlisted denial |
+| test_reassignment_revokes_existing_session | Access revocation and reassignment |
+| test_status_update_access_denied | Role, session and CSRF denial; unchanged status and history |
+| test_hm_access_revoked_after_status_update | Inbox, detail and CV access revocation |
+| test_matching_detail_returns_ordered_evidence | Authorized criterion evidence projection |
+| test_failed_matching_does_not_expose_evidence | Failed matching does not expose residual evidence |
+| test_matching_evidence_denied_after_reassignment | Evidence access revocation |
+| test_status_history_hm_scope_and_revocation | History authorization and status-based revocation |
+| test_status_history_reassignment_revokes_access | History access after reassignment |
+| test_status_history_anonymous_denied | Anonymous history denial |
+| test_status_history_expired_session | Expired session history denial |
+
+### 11.2 Remaining authorization verification
+
+- Integrate shared application scope with scorecard and notes.
+- Verify positive and negative access for their protected endpoints.
+- Review explicit out-of-scope HM status mutation coverage.
+- Verify Candidate tracking tokens cannot authorize staff APIs.
+- Verify matching evidence on the integrated worker build.
+- Repeat authorization regression on the integrated release build.
+- Verify frontend action visibility and direct API enforcement.
+
+Existing local regression evidence is recorded under EV-08.
+This review does not represent a new test execution.
