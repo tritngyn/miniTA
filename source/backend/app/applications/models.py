@@ -131,3 +131,41 @@ class CriterionMatch(Base):
     evidence_excerpt: Mapped[str | None] = mapped_column(Text)
     evidence_not_found: Mapped[bool] = mapped_column(Boolean, server_default=false())
     display_order: Mapped[int]
+
+
+class StatusChange(Base):
+    """An official application status transition performed by a Recruiter."""
+
+    __tablename__ = "status_changes"
+    __table_args__ = (
+        CheckConstraint(
+            "from_status IN ('Applied', 'Under Review', 'Shortlisted', 'Hired', 'Rejected')",
+            name="ck_status_changes_from_status",
+        ),
+        CheckConstraint(
+            "to_status IN ('Applied', 'Under Review', 'Shortlisted', 'Hired', 'Rejected')",
+            name="ck_status_changes_to_status",
+        ),
+        CheckConstraint(
+            "from_status <> to_status",
+            name="ck_status_changes_distinct_status",
+        ),
+        Index(
+            "ix_status_changes_application_id_changed_at",
+            "application_id",
+            text("changed_at DESC"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    application_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("applications.id")
+    )
+    changed_by: Mapped[str] = mapped_column(
+        String(64), ForeignKey("staff_users.id")
+    )
+    from_status: Mapped[str] = mapped_column(String(32))
+    to_status: Mapped[str] = mapped_column(String(32))
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
