@@ -7,6 +7,7 @@ import type { PublicJobResponse } from '../../api/types';
 import { CandidateShell } from '../../components/AppShell';
 import { Callout } from '../../components/Callout';
 import { tokens } from '../../theme';
+import { ProductApplicationForm } from './ProductApplicationForm';
 
 function requestMessage(error: unknown) {
   return error instanceof Error ? error.message : 'The job could not be loaded. Try again.';
@@ -91,57 +92,16 @@ export function ProductPublicJob() {
           {closed ? (
             <Button variant="contained" disabled>Applications closed</Button>
           ) : (
-            <Button variant="contained" disabled>Applications unavailable</Button>
+            <Button variant="contained" component={RouterLink} to={`/public/jobs/${encodeURIComponent(job.slug)}/apply`}>Apply for this job</Button>
           )}
-          <span style={{ fontSize: 13, color: tokens.textSecondary }}>{closed ? 'This role is no longer accepting applications.' : 'Application submission is not available yet.'}</span>
+          <span style={{ fontSize: 13, color: tokens.textSecondary }}>{closed ? 'This role is no longer accepting applications.' : 'About 6 minutes · one PDF CV, up to 5 MB · status updates by email'}</span>
         </div>
       </article>
     </CandidateShell>
   );
 }
 
-/** Gate direct application URLs; the product application form is delivered separately in PR-16. */
+/** The application form loads the slug-specific public job and blocks unavailable jobs. */
 export function ProductPublicApplication() {
-  const { slug } = useParams<{ slug: string }>();
-  const [job, setJob] = useState<PublicJobResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<unknown>(null);
-
-  useEffect(() => {
-    let active = true;
-    if (!slug) {
-      setError(new ApiError(404, { code: 'JOB_NOT_FOUND', message: 'Public job was not found.' }));
-      setLoading(false);
-      return;
-    }
-    jobsApi.getPublicJob(slug).then((result) => {
-      if (active) setJob(result);
-    }).catch((cause: unknown) => {
-      if (active) setError(cause);
-    }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [slug]);
-
-  if (loading) return <CandidateShell breadcrumb="Application"><p role="status">Checking job availability…</p></CandidateShell>;
-  if (error || !job || job.status === 'Closed') {
-    const closed = job?.status === 'Closed';
-    const unavailable = error instanceof ApiError && error.status === 404;
-    return (
-      <CandidateShell breadcrumb="Application">
-        <Callout variant={closed ? 'warning' : 'error'} role={closed ? 'status' : 'alert'} title={closed ? 'Applications are closed' : 'This job link is unavailable'}>
-          {closed ? 'This job is no longer accepting applications.' : unavailable ? 'This job is not published or the application link is invalid.' : requestMessage(error)}
-        </Callout>
-        <p style={{ marginTop: 20 }}><RouterLink to={slug ? `/public/jobs/${encodeURIComponent(slug)}` : '/'}>Return to job description</RouterLink></p>
-      </CandidateShell>
-    );
-  }
-
-  return (
-    <CandidateShell breadcrumb="Application">
-      <Callout variant="info" role="status" title="Application submission is not available yet">
-        This job is published, but online application submission will be available in a later release.
-      </Callout>
-      <p style={{ marginTop: 20 }}><RouterLink to={`/public/jobs/${encodeURIComponent(job.slug)}`}>Return to job description</RouterLink></p>
-    </CandidateShell>
-  );
+  return <ProductApplicationForm />;
 }
