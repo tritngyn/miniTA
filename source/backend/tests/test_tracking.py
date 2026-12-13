@@ -10,8 +10,10 @@ from app.config import Settings
 from app.db import SessionLocal
 from app.jobs.models import Job
 from app.tracking import router, worker
-from app.tracking.models import ApplicationTrackingToken
-
+from app.tracking.models import (
+    ApplicationTrackingRecoveryChallenge,
+    ApplicationTrackingToken,
+)
 
 @pytest.fixture
 def queued_application():
@@ -167,3 +169,147 @@ def test_commit_failure_after_smtp_preserves_token(client, monkeypatch, queued_a
     assert process(reference) is None
     response = client.post("/api/public/tracking/view", json={"token": sent[0]})
     assert response.status_code == 200
+
+RECOVERY_REQUEST_URL = "/api/public/tracking/recovery/request"
+RECOVERY_VERIFY_URL = "/api/public/tracking/recovery/verify"
+TRACKING_VIEW_URL = "/api/public/tracking/view"
+
+
+@pytest.fixture
+def recovery_case(client, monkeypatch, queued_application):
+    reference = queued_application
+    email = f"tracking-{reference}@example.com"
+    initial_tokens = []
+    challenges = []
+
+    def capture_initial_link(_, recipient, token):
+        initial_tokens.append(token)
+
+    def capture_challenge(_, recipient, challenge):
+        assert recipient.email == email
+        assert recipient.reference_code == reference
+        challenges.append(challenge)
+
+    monkeypatch.setattr(worker, "send_tracking_email", capture_initial_link)
+    assert process(reference) == (reference, "Sent")
+    assert len(initial_tokens) == 1
+
+    monkeypatch.setattr(
+        router, "send_recovery_challenge_email", capture_challenge
+    )
+    response = client.post(
+        RECOVERY_REQUEST_URL,
+        json={"referenceCode": reference, "email": email},
+    )
+    assert response.status_code == 202, response.text
+    assert len(challenges) == 1
+
+    old_token = initial_tokens[0]
+    response = client.post(TRACKING_VIEW_URL, json={"token": old_token})
+    assert response.status_code == 200, response.text
+
+    return reference, old_token, challenges[0]
+
+
+def test_recovery_replaces_tracking_link(client, monkeypatch, recovery_case):
+    reference, old_token, challenge = recovery_case
+    sent = []
+
+    def capture_replacement(_, recipient, token):
+        assert recipient.email == f"tracking-{reference}@example.com"
+        assert recipient.reference_code == reference
+        sent.append(token)
+
+    monkeypatch.setattr(router, "send_tracking_email", capture_replacement)
+
+    response = client.post(RECOVERY_VERIFY_URL, json={"challenge": challenge})
+    assert response.status_code == 200, response.text
+    assert len(sent) == 1
+
+    new_link = client.post(TRACKING_VIEW_URL, json={"token": sent[0]})
+    assert new_link.status_code == 200, new_link.text
+    assert new_link.json()["referenceCode"] == reference
+    assert new_link.json()["officialStatus"] == "Applied"
+
+    old_link = client.post(TRACKING_VIEW_URL, json={"token": old_token})
+    assert old_link.status_code == 404
+    assert old_link.json()["code"] == "INVALID_TRACKING_LINK"
+
+
+def test_recovery_challenge_cannot_be_reused(client, monkeypatch, recovery_case):
+    _, _, challenge = recovery_case
+    sent = []
+    monkeypatch.setattr(
+        router, "send_tracking_email", lambda _, recipient, token: sent.append(token)
+    )
+
+    first = client.post(RECOVERY_VERIFY_URL, json={"challenge": challenge})
+    assert first.status_code == 200, first.text
+
+    second = client.post(RECOVERY_VERIFY_URL, json={"challenge": challenge})
+    assert second.status_code == 400
+    assert second.json()["code"] == "INVALID_RECOVERY_CHALLENGE"
+    assert len(sent) == 1
+
+
+def test_recovery_challenge_expires_at_deadline(client, monkeypatch, recovery_case):
+    _, old_token, challenge = recovery_case
+    sent = []
+    monkeypatch.setattr(
+        router, "send_tracking_email", lambda _, recipient, token: sent.append(token)
+    )
+
+    with SessionLocal() as db:
+        saved = db.get(ApplicationTrackingRecoveryChallenge, hash_token(challenge))
+        assert saved is not None
+        expires_at = saved.expires_at
+
+    # Move the test clock to the exact expiry time without waiting.
+    monkeypatch.setattr(router, "utc_now", lambda: expires_at)
+
+    response = client.post(RECOVERY_VERIFY_URL, json={"challenge": challenge})
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_RECOVERY_CHALLENGE"
+    assert sent == []
+
+    old_link = client.post(TRACKING_VIEW_URL, json={"token": old_token})
+    assert old_link.status_code == 200, old_link.text
+
+
+def test_recovery_smtp_failure_preserves_link_and_allows_retry(
+    client, monkeypatch, recovery_case
+):
+    reference, old_token, challenge = recovery_case
+
+    def fail_smtp(_, recipient, token):
+        raise ConnectionRefusedError("test: SMTP unavailable")
+
+    monkeypatch.setattr(router, "send_tracking_email", fail_smtp)
+
+    failed = client.post(RECOVERY_VERIFY_URL, json={"challenge": challenge})
+    assert failed.status_code == 503, failed.text
+    assert failed.json()["code"] == "TRACKING_EMAIL_UNAVAILABLE"
+
+    old_link = client.post(TRACKING_VIEW_URL, json={"token": old_token})
+    assert old_link.status_code == 200, old_link.text
+
+    with SessionLocal() as db:
+        saved = db.get(ApplicationTrackingRecoveryChallenge, hash_token(challenge))
+        assert saved is not None
+        assert saved.used_at is None
+
+    sent = []
+    monkeypatch.setattr(
+        router, "send_tracking_email", lambda _, recipient, token: sent.append(token)
+    )
+
+    retried = client.post(RECOVERY_VERIFY_URL, json={"challenge": challenge})
+    assert retried.status_code == 200, retried.text
+    assert len(sent) == 1
+
+    new_link = client.post(TRACKING_VIEW_URL, json={"token": sent[0]})
+    assert new_link.status_code == 200, new_link.text
+    assert new_link.json()["referenceCode"] == reference
+
+    old_link = client.post(TRACKING_VIEW_URL, json={"token": old_token})
+    assert old_link.status_code == 404
