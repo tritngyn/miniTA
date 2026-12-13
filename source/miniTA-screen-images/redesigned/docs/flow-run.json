@@ -1,0 +1,356 @@
+{
+  "generatedAt": "2026-12-09T15:03:41.425Z",
+  "browser": "Chromium (installed Chrome channel)",
+  "baseUrl": "http://localhost:4173",
+  "total": 69,
+  "passed": 69,
+  "failed": 0,
+  "results": [
+    {
+      "name": "magic link: valid 1ms before 72h, expired exactly at 72h",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product auth: valid recruiter login opens protected dashboard; invalid password is rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product auth: unauthenticated job route redirects; Hiring Manager role is denied",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product jobs: direct /jobs/new opens an empty creation form after authentication",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product jobs: list loads API-backed jobs and opens create form",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product jobs: required title, location and description validation; backend Location errors stay inline",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product jobs: edit saves trimmed details without changing Draft status",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product jobs: pending form and assignment saves lock controls, prevent duplicates, and preserve values",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product jobs: reassignment on Published, Closed and Draft preserves status and rubric",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product rubric: add, edit and remove criteria; save then explicitly approve a 100% rubric",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product rubric: reject 99%, 101%, blank, zero and negative weights",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product SCR-09: direct validation scenario shows corrective weight guidance",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product rubric: approved Draft edits reset to Draft and require re-approval",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product rubric: screening questions save required flags; Published and Closed rubrics are read-only",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product rubric: pending saves lock editors, prevent duplicate requests, and preserve drafts on failure",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "product rubric: each job has an independent rubric instance",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "login: empty submit shows field errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "login: unknown account and incorrect password are rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "gallery login: rejects wrong password and navigates to the gallery after valid authentication",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "login: recruiter demo account opens dashboard",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "login: first Hiring Manager demo account opens applicants",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "login: second Hiring Manager demo account opens applicants",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Hiring Manager inbox: Review then ApplicantDetail scorecard buttons open the protected Hiring Manager route",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "auth: protected jobs redirect to login and reject Hiring Manager access",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "auth: logout clears the session and returns to login",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "candidate product routes open directly without staff authentication",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant inbox: anonymous access redirects to login",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant inbox: Recruiter can search by name and email, combine filters, sort, paginate and clear",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant inbox: Hiring Manager sees scoped totals and assigned Shortlisted rows only",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant inbox: empty filtered result, API failure and retry states render",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant inbox: empty inbox and stale search response are handled",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant detail: exact IDs, answers, Closed-job access, matching states and no out-of-scope actions",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant detail: Hiring Manager is forbidden from unassigned or non-Shortlisted applicants",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant detail: private synthetic CV can be viewed and downloaded",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant API: real mode serializes filters and handles detail, binary CV and forbidden responses through interception",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "login: loading state disables the submit button",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "access denied: sign out returns to login",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "job form: validation blocks saving, then saves",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "job form: creating a draft navigates to the new posting",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "job list: empty state offers a way out",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "job detail: publishing a draft without a rubric is blocked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "job detail: create rubric, approve, publish, public link appears",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rubric: zero, negative and missing weights are rejected; 100% is valid",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rubric: approved rubric cannot be re-approved until edited",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rubric error screen shows summary and field errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "AI draft: timeout and invalid response both offer the manual path",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "AI draft: generate opens the structured draft review",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "application: missing fields focus the error summary",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "application: invalid file types are rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "application: files over 5 MB are rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "application: missing consent blocks submission",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "application: valid submission reaches the confirmation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "application: duplicate submission shows the duplicate notice",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "status portal: valid link shows only official data",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "status portal: expired and invalid links are refused",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "replacement link: unknown and known emails get identical copy",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "applicant detail: extraction failure shows no score",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "notes: adding a note keeps the official status",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scorecard: incomplete save is blocked, valid save keeps the status",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Hiring Manager scorecard requires comments and one recommendation on an assigned shortlisted application",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "status update: dialog, Escape returns focus, confirm updates the portal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dashboard: error retry and empty state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dashboard: totals match the fixture",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "candidate pages run at 390px without horizontal overflow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "keyboard: last controls of the application form show focus",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "homepage: hero, features, steps and images render",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "homepage: CTAs, anchors and sample-job link lead to the right routes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "homepage: mobile layout has no overflow and keeps links usable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no console errors during the run",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "consoleErrors": []
+}
