@@ -1358,21 +1358,70 @@ try {
     await setApplicantMockHooks(page);
   });
 
-  await check('applicant detail: exact IDs, answers, Closed-job access, matching states and no out-of-scope actions', async () => {
+  await check('applicant detail: exact IDs, answers, Closed-job access, matching states and server-permitted status action', async () => {
     await productLogin();
     await spaGo('/applicants/APP-DEMO-001');
     await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
     await page.getByText('0%', { exact: true }).waitFor();
     await page.getByText('Synthetic answer about frontend experience.').first().waitFor();
-    assert(await page.getByRole('link', { name: /notes|scorecard|status/i }).count() === 0, 'product detail exposes unfinished mutation/navigation');
+    await page.getByRole('link', { name: 'Update status' }).waitFor();
+    assert(await page.getByRole('link', { name: /notes|scorecard/i }).count() === 0, 'product detail exposes unfinished features');
     await spaGo('/applicants/APP-DEMO-002');
     await page.getByText('Matching is pending').waitFor();
     await spaGo('/applicants/APP-DEMO-004');
     await page.getByText('Matching unavailable').waitFor();
     await spaGo('/applicants/APP-DEMO-005');
     await page.getByText('Job: Closed', { exact: true }).waitFor();
+    assert(await page.getByRole('link', { name: 'Update status' }).count() === 0, 'terminal application exposes a status action');
     await spaGo('/applicants/does-not-exist');
     await page.getByRole('heading', { name: 'Applicant not found' }).waitFor();
+  });
+
+  await check('UC-07 status: Cancel preserves data, Confirm persists one event, and inbox reloads', async () => {
+    await productLogin();
+    await spaGo('/applicants/APP-DEMO-002');
+    await page.getByText('No status changes yet.').waitFor();
+    await page.getByRole('link', { name: 'Update status' }).click();
+    await page.getByRole('radio', { name: 'Under Review' }).check();
+    assert(await page.getByRole('radio').count() === 2, 'status choices must match the allowed transitions');
+    await setApplicantMockHooks(page);
+    const updateButton = page.getByRole('button', { name: 'Update status', exact: true });
+    const dialog = page.getByRole('dialog');
+    await updateButton.click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByText('No status changes yet.').waitFor();
+    assert(await page.evaluate(() => !window.__MINITA_APPLICANT_MOCK_CALLS__.updateStatus), 'Cancel called the status API');
+    await page.getByText('Current status: Applied. Choose a new status.').waitFor();
+    await updateButton.click();
+    await dialog.getByRole('button', { name: 'Confirm change' }).click();
+    await page.getByText('Status updated to Under Review.').waitFor();
+    await page.getByText('Applied → Under Review', { exact: true }).waitFor();
+    assert(await page.evaluate(() => {
+      const calls = window.__MINITA_APPLICANT_MOCK_CALLS__;
+      return calls.updateStatus === 1 && calls.detail > 0 && calls.history > 0;
+    }), 'Confirm must call the mutation once and refresh both detail and history');
+    await page.reload();
+    // The explicit mock auth session is in memory and must be reestablished after reload.
+    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    await fillByLabel('Work email', 'maya.chen@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const event = page.getByRole('listitem').filter({ hasText: 'Applied → Under Review' });
+    await event.waitFor();
+    assert(await event.count() === 1 && await event.locator('time[datetime]').count() === 1, 'reload must display exactly one timestamped event');
+    await page.getByRole('link', { name: 'Back to inbox' }).click();
+    await page.getByRole('row').filter({ hasText: 'Morgan Sample' }).getByText('Under Review', { exact: true }).waitFor();
+  });
+
+  await check('UC-07 status: Hiring Manager can read scoped history but cannot open status editing', async () => {
+    await productLogin('marco.silva@example.com');
+    await spaGo('/applicants/APP-DEMO-001');
+    await page.getByRole('heading', { name: 'Status history' }).waitFor();
+    await page.getByText('No status changes yet.').waitFor();
+    assert(await page.getByRole('link', { name: 'Update status' }).count() === 0, 'Hiring Manager has a status action');
+    await spaGo('/applicants/APP-DEMO-001/status');
+    await page.getByRole('heading', { name: 'Access denied', exact: true }).waitFor();
   });
 
   await check('applicant detail: Hiring Manager is forbidden from unassigned or non-Shortlisted applicants', async () => {

@@ -16,6 +16,7 @@ import { LinkUnavailable, ProductLinkUnavailable } from './screens/candidate/Lin
 import { ProductStatusPortal } from './screens/candidate/ProductStatusPortal';
 import { PublicJob } from './screens/candidate/PublicJob';
 import { ApplicantDetail } from './screens/hr/ApplicantDetail';
+import { ProductApplicantDetail } from './screens/hr/ProductApplicantDetail';
 import { InternalNotes } from './screens/hr/InternalNotes';
 import { Scorecard } from './screens/hr/Scorecard';
 import { StatusUpdate } from './screens/hr/StatusUpdate';
@@ -78,7 +79,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-19':
       return <Scorecard />;
     case 'SCR-20':
-      return <StatusUpdate />;
+      return productMode ? <ProductApplicantDetail editStatus /> : <StatusUpdate />;
     case 'SCR-21':
       return <Dashboard />;
     case 'SCR-22':

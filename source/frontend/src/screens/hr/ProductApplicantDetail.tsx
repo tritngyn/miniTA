@@ -5,8 +5,8 @@ import Button from '@mui/material/Button';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import { API_MODE } from '../../api/config';
 import { ApiError } from '../../api/client';
-import { applicantReviewApi } from '../../api/applicantReviewApi';
-import type { ApplicantDetail as ApplicantDetailResponse } from '../../api/applicantReviewTypes';
+import { APPLICANT_STATUS_CHANGED_EVENT, applicantReviewApi } from '../../api/applicantReviewApi';
+import type { ApplicantDetail as ApplicantDetailResponse, ApplicationStatus, StatusHistoryItem } from '../../api/applicantReviewTypes';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
 import { HrShell } from '../../components/AppShell';
@@ -15,6 +15,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Surface } from '../../components/Surface';
 import { tokens } from '../../theme';
 import { formatDate } from '../../data/store';
+import { ApplicantStatusForm } from './StatusUpdate';
 
 function errorTitle(error: unknown) {
   if (error instanceof ApiError && error.status === 401) return 'Your session has expired';
@@ -44,21 +45,71 @@ function MatchingResult({ applicant }: { applicant: ApplicantDetailResponse }) {
   );
 }
 
-export function ProductApplicantDetail() {
+const historyDateTime = new Intl.DateTimeFormat('en', {
+  year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+});
+
+function ApplicantStatusHistory({ items, error, onRetry }: {
+  items: StatusHistoryItem[] | null;
+  error: unknown;
+  onRetry: () => void;
+}) {
+  return (
+    <Section title="Status history" id="product-applicant-status-history">
+      <Surface>
+        {error ? (
+          <>
+            <Callout variant="error" role="alert" title="Could not load status history">
+              {error instanceof Error ? error.message : 'The status history request failed.'}
+            </Callout>
+            <Button sx={{ mt: 1 }} variant="outlined" onClick={onRetry}>Retry history</Button>
+          </>
+        ) : items === null ? <p role="status">Loading status history…</p> : items.length === 0 ? (
+          <p style={{ margin: 0, color: tokens.textSecondary }}>No status changes yet.</p>
+        ) : (
+          <Box component="ol" sx={{ listStyle: 'none', p: 0, m: 0, '& li + li': { borderTop: `1px solid ${tokens.border}`, pt: 1.5, mt: 1.5 } }}>
+            {items.map((item) => (
+              <li key={item.id}>
+                <strong>{item.fromStatus} → {item.toStatus}</strong>
+                <div style={{ marginTop: 4, color: tokens.textSecondary }}>
+                  {item.changedByName} · <time dateTime={item.changedAt}>{historyDateTime.format(new Date(item.changedAt))}</time>
+                </div>
+              </li>
+            ))}
+          </Box>
+        )}
+      </Surface>
+    </Section>
+  );
+}
+
+type StatusFeedback = { status: ApplicationStatus } | { error: unknown };
+
+export function ProductApplicantDetail({ editStatus = false }: { editStatus?: boolean }) {
   const { applicationId } = useParams<{ applicationId: string }>();
-  const { user, refreshSession } = useAuth();
+  return <ApplicantDetailContent key={applicationId} applicationId={applicationId} editStatus={editStatus} />;
+}
+
+function ApplicantDetailContent({ applicationId, editStatus }: { applicationId?: string; editStatus: boolean }) {
+  const { user, csrfToken, refreshSession } = useAuth();
   const [applicant, setApplicant] = useState<ApplicantDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const [retryKey, setRetryKey] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [history, setHistory] = useState<StatusHistoryItem[] | null>(null);
+  const [historyError, setHistoryError] = useState<unknown>(null);
+  const [statusFeedback, setStatusFeedback] = useState<StatusFeedback | null>(null);
+  const [savingStatus, setSavingStatus] = useState(false);
+  const statusSaveLock = useRef(false);
   const [cvBusy, setCvBusy] = useState<'view' | 'download' | null>(null);
   const [cvError, setCvError] = useState<unknown>(null);
   const [cvPreviewUrl, setCvPreviewUrl] = useState<string | null>(null);
   const previewUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const refreshWhenVisible = () => setRefreshKey((current) => current + 1);
+    const refreshWhenVisible = () => {
+      if (!statusSaveLock.current) setRefreshKey((current) => current + 1);
+    };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') refreshWhenVisible();
     };
@@ -76,6 +127,8 @@ export function ProductApplicantDetail() {
     setApplicant(null);
     setLoading(true);
     setLoadError(null);
+    setHistory(null);
+    setHistoryError(null);
     setCvError(null);
     setCvPreviewUrl(null);
     if (previewUrlRef.current) {
@@ -87,8 +140,18 @@ export function ProductApplicantDetail() {
       setLoading(false);
       return () => { active = false; controller.abort(); };
     }
-    applicantReviewApi.get(applicationId, { mockUser: user, signal: controller.signal }).then((result) => {
-      if (active) setApplicant(result);
+    const options = { mockUser: user, signal: controller.signal };
+    applicantReviewApi.get(applicationId, options).then((result) => {
+      if (!active) return;
+      setApplicant(result);
+      void applicantReviewApi.getStatusHistory(applicationId, options).then((response) => {
+        if (active) setHistory(response.items);
+      }).catch((cause: unknown) => {
+        if (active) {
+          setHistoryError(cause);
+          if (API_MODE === 'real' && cause instanceof ApiError && cause.status === 401) void refreshSession();
+        }
+      });
     }).catch((cause: unknown) => {
       if (active) {
         setLoadError(cause);
@@ -105,7 +168,39 @@ export function ProductApplicantDetail() {
         previewUrlRef.current = null;
       }
     };
-  }, [applicationId, retryKey, refreshKey, user?.id, refreshSession]);
+  }, [applicationId, refreshKey, user?.id, refreshSession]);
+
+  const canUpdateStatus = user?.role === 'Recruiter' && Boolean(applicant?.permissions.canUpdateStatus && applicant.permissions.allowedTransitions.length);
+  const refreshApplicant = () => setRefreshKey((current) => current + 1);
+
+  const confirmStatus = async (status: ApplicationStatus) => {
+    if (!applicationId || !applicant || !canUpdateStatus || !applicant.permissions.allowedTransitions.includes(status) || statusSaveLock.current) return;
+    if (!csrfToken) {
+      setStatusFeedback({ error: new Error('Your session is missing its CSRF token. Sign in again to change the status.') });
+      return;
+    }
+    statusSaveLock.current = true;
+    setSavingStatus(true);
+    setStatusFeedback(null);
+    try {
+      const result = await applicantReviewApi.updateStatus(applicationId, {
+        expectedStatus: applicant.status, status, confirmed: true,
+      }, csrfToken, { mockUser: user });
+      setStatusFeedback({ status: result.status });
+      refreshApplicant();
+      window.dispatchEvent(new Event(APPLICANT_STATUS_CHANGED_EVENT));
+    } catch (error) {
+      setStatusFeedback({ error });
+      if (error instanceof ApiError) {
+        if ([403, 404, 409].includes(error.status)) refreshApplicant();
+        if (error.status === 409) window.dispatchEvent(new Event(APPLICANT_STATUS_CHANGED_EVENT));
+        if (API_MODE === 'real' && error.status === 401) void refreshSession();
+      }
+    } finally {
+      statusSaveLock.current = false;
+      setSavingStatus(false);
+    }
+  };
 
   const requestCv = async (mode: 'view' | 'download') => {
     if (!applicationId || !applicant?.permissions.canViewCv || cvBusy) return;
@@ -146,12 +241,17 @@ export function ProductApplicantDetail() {
           {loadError instanceof Error ? loadError.message : 'The applicant request failed.'}
         </Callout>
         <div style={{ display: 'flex', gap: 12, marginTop: 16 }}>
-          <Button variant="outlined" onClick={() => setRetryKey((current) => current + 1)}>Try again</Button>
+          <Button variant="outlined" onClick={refreshApplicant}>Try again</Button>
           <Button variant="text" component={RouterLink} to="/applicants">Back to inbox</Button>
         </div>
       </HrShell>
     );
   }
+
+  const detailPath = `/applicants/${encodeURIComponent(applicant.id)}`;
+  const statusError = statusFeedback && 'error' in statusFeedback ? statusFeedback.error : null;
+  const conflict = statusError instanceof ApiError && statusError.status === 409;
+  const statusHistory = <ApplicantStatusHistory items={history} error={historyError} onRetry={refreshApplicant} />;
 
   return (
     <HrShell breadcrumb={<span><RouterLink to="/applicants">Applicants</RouterLink> / {applicant.referenceCode}</span>}>
@@ -159,10 +259,39 @@ export function ProductApplicantDetail() {
         title={applicant.fullName}
         description={`${applicant.jobTitle} · Application ${applicant.referenceCode}`}
         meta={<div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}><StatusBadge status={applicant.status} /><span style={{ color: tokens.textSecondary }}>Submitted {formatDate(applicant.submittedAt)}</span><span style={{ color: tokens.textMuted }}>Job: {applicant.jobStatus}</span></div>}
-        actions={<Button variant="outlined" component={RouterLink} to="/applicants">Back to inbox</Button>}
+        actions={(
+          <>
+            {!editStatus && canUpdateStatus ? <Button variant="contained" component={RouterLink} to={`${detailPath}/status`}>Update status</Button> : null}
+            {editStatus ? <Button variant="outlined" component={RouterLink} to={detailPath}>Back to applicant</Button> : null}
+            <Button variant="outlined" component={RouterLink} to="/applicants">Back to inbox</Button>
+          </>
+        )}
       />
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(0,1.4fr) minmax(280px,0.8fr)' }, gap: 2.5, alignItems: 'start' }}>
+      {editStatus ? (
+        <Box sx={{ maxWidth: 760, display: 'grid', gap: 2.5 }}>
+          {statusFeedback && 'status' in statusFeedback ? (
+            <Callout variant="success" role="status" title="Status saved">Status updated to {statusFeedback.status}.</Callout>
+          ) : null}
+          {statusError ? (
+            <Callout variant={conflict ? 'warning' : 'error'} role="alert" title={conflict ? 'Status update conflict' : 'Could not update status'}>
+              {conflict ? 'Review the current status and choose a valid transition before trying again.'
+                : statusError instanceof Error ? statusError.message : 'The status update request failed.'}
+            </Callout>
+          ) : null}
+          {canUpdateStatus ? (
+            <ApplicantStatusForm
+              applicant={applicant}
+              busy={savingStatus}
+              fieldError={statusError instanceof ApiError ? statusError.fieldErrors.status ?? statusError.fieldErrors.expectedStatus : undefined}
+              onConfirm={(status) => void confirmStatus(status)}
+            />
+          ) : <Callout variant="info" title="Status update unavailable">There are no available status changes for this application.</Callout>}
+          {statusHistory}
+        </Box>
+      ) : null}
+
+      {!editStatus && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(0,1.4fr) minmax(280px,0.8fr)' }, gap: 2.5, alignItems: 'start' }}>
         <div style={{ display: 'grid', gap: 20 }}>
           <Section title="Matching result" id="product-applicant-matching">
             <Surface><MatchingResult applicant={applicant} /></Surface>
@@ -182,6 +311,7 @@ export function ProductApplicantDetail() {
               ) : <p style={{ margin: 0, color: tokens.textSecondary }}>No screening answers were returned.</p>}
             </Surface>
           </Section>
+          {statusHistory}
         </div>
 
         <div style={{ display: 'grid', gap: 20 }}>
@@ -221,7 +351,7 @@ export function ProductApplicantDetail() {
             </Surface>
           </Section>
         </div>
-      </Box>
+      </Box>}
     </HrShell>
   );
 }

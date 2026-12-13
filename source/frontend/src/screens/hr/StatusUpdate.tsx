@@ -12,6 +12,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatDate, useDemo } from '../../data/store';
 import { tokens } from '../../theme';
 import type { ApplicationStatus } from '../../data/types';
+import type { ApplicantDetail } from '../../api/applicantReviewTypes';
 
 const OPTIONS: { value: ApplicationStatus; description: string }[] = [
   { value: 'Applied', description: 'The application was received. No review has started.' },
@@ -20,6 +21,54 @@ const OPTIONS: { value: ApplicationStatus; description: string }[] = [
   { value: 'Hired', description: 'The candidate accepted an offer. Terminal status.' },
   { value: 'Rejected', description: 'The candidate is not moving forward. Terminal status.' },
 ];
+
+export function ApplicantStatusForm({ applicant, busy, fieldError, onConfirm }: {
+  applicant: ApplicantDetail;
+  busy: boolean;
+  fieldError?: string;
+  onConfirm: (status: ApplicationStatus) => void;
+}) {
+  const [selected, setSelected] = useState<ApplicationStatus | ''>('');
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const { allowedTransitions } = applicant.permissions;
+  const canConfirm = selected !== '' && allowedTransitions.includes(selected);
+
+  return (
+    <Section title="Official status" description={`Current status: ${applicant.status}. Choose a new status.`} id="new-status">
+      <Surface>
+        <RadioGroup
+          aria-label="New application status"
+          aria-invalid={fieldError ? true : undefined}
+          aria-describedby={fieldError ? 'new-status-error' : undefined}
+          name="new-status"
+          value={selected}
+          onChange={(_, value) => setSelected(value as ApplicationStatus)}
+        >
+          {allowedTransitions.map((status) => (
+            <FormControlLabel key={status} value={status} disabled={busy} control={<Radio size="small" />} label={status} />
+          ))}
+        </RadioGroup>
+        {fieldError ? <p id="new-status-error" style={{ color: tokens.danger }}>{fieldError}</p> : null}
+        <Button sx={{ mt: 2 }} variant="contained" disabled={!canConfirm || busy} onClick={() => setDialogOpen(true)}>
+          {busy ? 'Updating status…' : 'Update status'}
+        </Button>
+      </Surface>
+      <ConfirmDialog
+        open={dialogOpen}
+        title={`Change status to ${selected}?`}
+        description={`Change ${applicant.fullName}’s official status from ${applicant.status} to ${selected}?`}
+        confirmLabel="Confirm change"
+        confirmDisabled={!canConfirm || busy}
+        onClose={() => setDialogOpen(false)}
+        onConfirm={() => {
+          if (!canConfirm || busy) return;
+          setDialogOpen(false);
+          onConfirm(selected);
+        }}
+      />
+    </Section>
+  );
+}
 
 export function StatusUpdate() {
   const { applications, jobs, updateStatus } = useDemo();
