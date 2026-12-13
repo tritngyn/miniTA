@@ -1,12 +1,14 @@
 import { API_MODE } from './config';
-import { ApiError, apiRequest } from './client';
+import { apiRequest } from './client';
 import type {
   AssignedManagerResponse,
   JobAssignmentsRequest,
   JobAssignmentHistoryEntry,
   JobCreateRequest,
   JobResponse,
+  JobPublishResponse,
   JobUpdateRequest,
+  PublicJobResponse,
   RubricUpdateRequest,
 } from './types';
 
@@ -23,6 +25,16 @@ export const jobsApi = {
   async get(jobId: string): Promise<JobResponse> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).get(jobId);
     return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}`);
+  },
+
+  async publish(jobId: string, csrfToken: string): Promise<JobPublishResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).publish(jobId);
+    return apiRequest<JobPublishResponse>(`/jobs/${encodeURIComponent(jobId)}/publish`, { method: 'POST', csrfToken });
+  },
+
+  async getPublicJob(slug: string): Promise<PublicJobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).getPublicJob(slug);
+    return apiRequest<PublicJobResponse>(`/public/jobs/${encodeURIComponent(slug)}`);
   },
 
   async create(input: JobCreateRequest, csrfToken: string): Promise<JobResponse> {
@@ -52,17 +64,11 @@ export const jobsApi = {
 
   async listHiringManagers(): Promise<AssignedManagerResponse[]> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).listHiringManagers();
-    throw new ApiError(501, {
-      code: 'API_CONTRACT_UNAVAILABLE',
-      message: 'The backend does not currently provide a Hiring Manager directory endpoint.',
-    });
+    return apiRequest<AssignedManagerResponse[]>('/jobs/hiring-managers');
   },
 
   async listAssignmentHistory(jobId: string): Promise<JobAssignmentHistoryEntry[]> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).listAssignmentHistory(jobId);
-    throw new ApiError(501, {
-      code: 'API_CONTRACT_UNAVAILABLE',
-      message: 'The backend does not currently provide assignment history.',
-    });
+    return apiRequest<JobAssignmentHistoryEntry[]>(`/jobs/${encodeURIComponent(jobId)}/assignment-history`);
   },
 };

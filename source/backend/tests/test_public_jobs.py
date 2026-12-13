@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
-from app.db import SessionLocal
-from app.jobs.models import Job
+from app.db import SessionLocal, engine
+from app.jobs.models import Job, JobAssignment
 from app.seed import seed_database
 
 
@@ -11,6 +11,19 @@ def test_seed_is_idempotent() -> None:
         second = seed_database(db)
         assert first == second
         assert first["jobs"] >= 2
+
+
+def test_seed_does_not_restore_removed_manager_assignment() -> None:
+    with engine.connect() as connection, connection.begin() as transaction:
+        with SessionLocal(bind=connection, join_transaction_mode="create_savepoint") as db:
+            assignment = db.get(JobAssignment, "assign_01")
+            assert assignment is not None
+            db.delete(assignment)
+            db.commit()
+
+            seed_database(db)
+            assert db.get(JobAssignment, "assign_01") is None
+        transaction.rollback()
 
 
 def test_get_published_public_job(client: TestClient) -> None:
