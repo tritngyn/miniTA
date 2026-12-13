@@ -153,7 +153,7 @@ export interface ScreeningAnswerInput {
   answer: string;
 }
 
-/** Candidate payload accepted by POST /api/public/jobs/{slug}/applications. */
+/** Fields submitted anonymously to POST /api/public/jobs/{slug}/applications. */
 export interface ApplicationSubmissionRequest {
   fullName: string;
   email: string;

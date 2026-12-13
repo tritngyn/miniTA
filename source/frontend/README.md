@@ -74,9 +74,9 @@ to mock mode after an API error.
 | `/access-denied` | Authenticated staff with an unsupported role | SCR-03 styling |
 
 Product `/public/jobs/:slug` uses the anonymous public jobs API and maps to SCR-22. Product
-`/public/jobs/:slug/apply` verifies that the public job is Published before rendering existing
-SCR-12. The rest of the route/authentication work does not make applicants or candidate submission
-API-integrated; those remain prototype behavior until their implementation milestones.
+`/public/jobs/:slug/apply` loads the slug-specific public job and renders the API-integrated SCR-12
+application form. Applicant review and candidate tracking are not API-integrated; those remain
+prototype behavior until their implementation milestones.
 
 ## Job management routes and API limits
 
@@ -113,8 +113,10 @@ publish follows the Draft-only backend contract and returns `409 JOB_NOT_DRAFT`;
 the action after success and refreshes job state after a `409`. Recruiter-only route guards remain
 in place, with backend authorization authoritative. The public route `/public/jobs/:slug` reads
 only `GET /api/public/jobs/{slug}` and displays its safe public response fields. Published jobs
-link to the existing SCR-12 candidate form route; Closed and unavailable jobs cannot open that
-form. SCR-12 submission remains the existing prototype flow and is not API-integrated in this PR.
+link to the SCR-12 candidate form; Closed and unavailable jobs cannot open that form. The candidate
+form submits multipart data to the public application API and shows a receipt only after HTTP 201.
+A successful submission displays the reference code and email delivery status from the response;
+form failures keep the Candidate on the form.
 
 The backend currently returns `publicUrl` as `/jobs/{slug}`, while this frontend's public product
 route is `/public/jobs/{slug}`. After a successful publish the frontend maps the returned slug to
