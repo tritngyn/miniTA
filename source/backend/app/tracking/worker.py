@@ -30,19 +30,7 @@ class DeliveryUnknown(Exception):
     """SMTP may have accepted the message without returning a reply."""
 
 
-def send_tracking_email(
-    settings: Settings, application: TrackingRecipient, raw_token: str
-) -> None:
-    link = f"{settings.tracking_page_url}#token={raw_token}"
-    message = EmailMessage()
-    message["From"] = settings.smtp_from
-    message["To"] = application.email
-    message["Subject"] = "miniTA application tracking"
-    message.set_content(
-        f"Reference: {application.reference_code}\n\n"
-        f"Track your application here: {link}\n\n"
-        "This link expires after 72 hours.\n"
-    )
+def send_email(settings: Settings, message: EmailMessage) -> None:
     with closing(smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10)) as smtp:
         if settings.smtp_starttls:
             smtp.starttls(context=ssl.create_default_context())
@@ -59,6 +47,39 @@ def send_tracking_email(
         except OSError as exc:
             # The connection can break after the server accepted DATA.
             raise DeliveryUnknown from exc
+
+
+def send_tracking_email(
+    settings: Settings, application: TrackingRecipient, raw_token: str
+) -> None:
+    link = f"{settings.tracking_page_url}#token={raw_token}"
+    message = EmailMessage()
+    message["From"] = settings.smtp_from
+    message["To"] = application.email
+    message["Subject"] = "miniTA application tracking"
+    message.set_content(
+        f"Reference: {application.reference_code}\n\n"
+        f"Track your application here: {link}\n\n"
+        "This link expires after 72 hours.\n"
+    )
+    send_email(settings, message)
+
+
+def send_recovery_challenge_email(
+    settings: Settings,
+    recipient: TrackingRecipient,
+    challenge: str,
+) -> None:
+    message = EmailMessage()
+    message["From"] = settings.smtp_from
+    message["To"] = recipient.email
+    message["Subject"] = "miniTA tracking recovery verification"
+    message.set_content(
+        f"Reference: {recipient.reference_code}\n\n"
+        f"Verification challenge: {challenge}\n\n"
+        "This challenge expires after 15 minutes."
+    )
+    send_email(settings, message)
 
 
 def process_initial_email(

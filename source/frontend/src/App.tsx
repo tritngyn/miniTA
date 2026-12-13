@@ -26,6 +26,7 @@ import { ProtectedRoute, useProductMode, useScreenSearchParams } from './routing
 import type { StaffRole } from './api/types';
 import { ProductJobDetail, ProductJobForm, ProductJobList } from './screens/hr/JobManagementScreens';
 import { ProductRubricBuilder } from './screens/hr/ProductRubricBuilder';
+import { ProductPublicApplication, ProductPublicJob } from './screens/candidate/ProductPublicJob';
 
 function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: string; scenario?: string }) {
   const { screenId: routeScreenId } = useParams();
@@ -62,7 +63,9 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
         ? <ProductAiRubricReview />
         : <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
     case 'SCR-12':
-      return searchParams.get('state') === 'error' ? <ApplicationForm forceError /> : <ApplicationForm />;
+      return productMode
+        ? <ProductPublicApplication />
+        : searchParams.get('state') === 'error' ? <ApplicationForm forceError /> : <ApplicationForm />;
     case 'SCR-13':
       return <ApplicationForm forceError />;
     case 'SCR-14':
@@ -82,7 +85,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-21':
       return <Dashboard />;
     case 'SCR-22':
-      return <PublicJob />;
+      return productMode ? <ProductPublicJob /> : <PublicJob />;
     default:
       return <PlaceholderScreen />;
   }
@@ -131,8 +134,8 @@ export default function App() {
       <Route path="/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId/status" element={<StaffRoute screenId="SCR-20" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId" element={<StaffRoute screenId="SCR-17" />} />
-      <Route path="/public/jobs/:jobId/apply" element={<ScreenHost screenId="SCR-12" />} />
-      <Route path="/public/jobs/:jobId" element={<ScreenHost screenId="SCR-22" />} />
+      <Route path="/public/jobs/:slug/apply" element={<ScreenHost screenId="SCR-12" />} />
+      <Route path="/public/jobs/:slug" element={<ScreenHost screenId="SCR-22" />} />
       <Route path="/candidate/application-submitted" element={<ScreenHost screenId="SCR-14" />} />
       <Route path="/candidate/applications/:applicationId/submitted" element={<ScreenHost screenId="SCR-14" />} />
       <Route path="/candidate/tracking/unavailable" element={<ScreenHost screenId="SCR-16" />} />
