@@ -153,15 +153,14 @@ export interface ScreeningAnswerInput {
   answer: string;
 }
 
-/** Multipart fields accepted by POST /api/public/jobs/{slug}/applications. */
-export interface ApplicationSubmissionFields {
+/** Fields submitted anonymously to POST /api/public/jobs/{slug}/applications. */
+export interface ApplicationSubmissionRequest {
   fullName: string;
   email: string;
   phone: string;
   consent: boolean;
-  /** JSON-encoded ScreeningAnswerInput[] sent as the multipart `answers` field. */
-  answers: string;
-  cv: File[];
+  answers: ScreeningAnswerInput[];
+  cv: File;
 }
 
 export interface ApplicationSubmissionResponse {

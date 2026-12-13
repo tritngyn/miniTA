@@ -13,6 +13,7 @@ import { Field } from '../../components/FormField';
 import { Callout } from '../../components/Callout';
 import { useDemo } from '../../data/store';
 import { candidateFixture } from '../../data/fixtures';
+import { ProductApplicationForm } from './ProductApplicationForm';
 import { tokens } from '../../theme';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -26,7 +27,13 @@ interface FormState {
   consent: boolean;
 }
 
-export function ApplicationForm({ forceError }: { forceError?: boolean } = {}) {
+export function ApplicationForm(props: { forceError?: boolean } = {}) {
+  const productMode = useProductMode();
+  if (productMode && !props.forceError) return <ProductApplicationForm />;
+  return <PrototypeApplicationForm {...props} />;
+}
+
+function PrototypeApplicationForm({ forceError }: { forceError?: boolean } = {}) {
   const { jobs, getRubric, submitApplication } = useDemo();
   const [searchParams] = useScreenSearchParams();
   const productMode = useProductMode();
