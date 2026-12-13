@@ -17,9 +17,10 @@ import AddIcon from '@mui/icons-material/Add';
 import WorkOutlineIcon from '@mui/icons-material/WorkOutline';
 import { ApiError } from '../../api/client';
 import { jobsApi } from '../../api/jobs';
-import type { AssignedManagerResponse, JobAssignmentHistoryEntry, JobResponse } from '../../api/types';
+import type { AssignedManagerResponse, JobAssignmentHistoryEntry, JobPublishResponse, JobResponse } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { Field } from '../../components/FormField';
 import { HrShell } from '../../components/AppShell';
@@ -40,6 +41,35 @@ function shortDate(value?: string) {
 
 function jobDetailDate(job: JobResponse) {
   return job.updatedAt ? formatDate(job.updatedAt) : 'Not provided by the jobs API';
+}
+
+function publicationWeightCents(value: string) {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(value.trim())) return null;
+  const weight = Number(value);
+  return Number.isFinite(weight) && weight > 0 ? Math.round(weight * 100) : null;
+}
+
+function publishReadinessMessage(job: JobResponse) {
+  if (!job.title.trim() || !job.description.trim()) return 'Add a job title and description before publishing.';
+  if (!job.rubric || job.rubric.criteria.length === 0) return 'Create a rubric with at least one criterion before publishing.';
+  const weights = job.rubric.criteria.map((criterion) => publicationWeightCents(criterion.weight));
+  if (weights.some((weight) => weight === null) || weights.reduce<number>((total, weight) => total + (weight ?? 0), 0) !== 10000) {
+    return 'Rubric weights must all be positive and total exactly 100% before publishing.';
+  }
+  if (job.rubric.status !== 'Approved') return 'Approve the rubric before publishing this job.';
+  return null;
+}
+
+function appPublicPath(publish: JobPublishResponse) {
+  try {
+    const apiPath = new URL(publish.publicUrl, window.location.origin).pathname;
+    if (apiPath === `/jobs/${publish.slug}` || apiPath === `/public/jobs/${publish.slug}`) {
+      return `/public/jobs/${encodeURIComponent(publish.slug)}`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export function ProductJobList() {
@@ -299,6 +329,14 @@ export function ProductJobDetail() {
   const [assignmentFieldError, setAssignmentFieldError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const assignmentSaveLock = useRef(false);
+  const [publishDialogOpen, setPublishDialogOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const publishingRef = useRef(false);
+  const [publishBlocker, setPublishBlocker] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishRefreshFailed, setPublishRefreshFailed] = useState(false);
+  const [publishResult, setPublishResult] = useState<JobPublishResponse | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -315,6 +353,7 @@ export function ProductJobDetail() {
       if (!active) return;
       if (jobResult.status === 'fulfilled') {
         setJob(jobResult.value);
+        setPublishRefreshFailed(false);
         setSelectedManagers(jobResult.value.assignedManagers.map((manager) => manager.id));
       } else {
         setError(errorMessage(jobResult.reason));
@@ -362,6 +401,71 @@ export function ProductJobDetail() {
     }
   };
 
+  const canRequestPublish = job?.status === 'Draft' && job.id === jobId && !publishRefreshFailed;
+  const readinessBlocker = job?.status === 'Draft' ? publishReadinessMessage(job) : null;
+  const canConfirmPublish = canRequestPublish && !readinessBlocker;
+
+  const requestPublish = () => {
+    if (!canRequestPublish || publishingRef.current) return;
+    setPublishError(null);
+    setPublishBlocker(readinessBlocker);
+    if (readinessBlocker) return;
+    setPublishDialogOpen(true);
+  };
+
+  const confirmPublish = async () => {
+    if (!job || !canConfirmPublish || publishingRef.current) return;
+    if (!csrfToken) {
+      setPublishError('Your session is missing its CSRF token. Sign in again before publishing.');
+      return;
+    }
+    publishingRef.current = true;
+    setPublishing(true);
+    setPublishError(null);
+    setPublishBlocker(null);
+    setCopyFeedback(null);
+    try {
+      const result = await jobsApi.publish(job.id, csrfToken);
+      if (result.status !== 'Published') throw new ApiError(502, { code: 'INVALID_PUBLISH_RESPONSE', message: 'The API did not confirm that the job was published.' });
+      setPublishResult(result);
+      setJob((current) => current ? { ...current, status: result.status, publishedAt: result.publishedAt } : current);
+      setPublishDialogOpen(false);
+      const publicPath = appPublicPath(result);
+      setNotice(publicPath
+        ? 'Job published. The public job page is ready.'
+        : 'Job published, but the API returned a public URL that does not match the product route. Contact the API owner.');
+    } catch (cause) {
+      const message = errorMessage(cause);
+      if (cause instanceof ApiError && cause.status === 409) {
+        try {
+          const current = await jobsApi.get(job.id);
+          const blocker = current.status === 'Draft' ? publishReadinessMessage(current) : null;
+          setJob(current);
+          setPublishBlocker(blocker);
+          if (current.status !== 'Draft') setPublishDialogOpen(false);
+        } catch {
+          setPublishRefreshFailed(true);
+          setPublishError(`${message} Could not refresh the job. Reload this page to check its current status before trying again.`);
+          return;
+        }
+      }
+      setPublishError(message);
+    } finally {
+      publishingRef.current = false;
+      setPublishing(false);
+    }
+  };
+
+  const copyPublicLink = async (path: string) => {
+    setCopyFeedback(null);
+    try {
+      await navigator.clipboard.writeText(new URL(path, window.location.origin).toString());
+      setCopyFeedback('Public link copied.');
+    } catch {
+      setCopyFeedback('Could not copy the public link. Copy the URL from the link field.');
+    }
+  };
+
   if (loading) return <HrShell breadcrumb="Job postings"><p role="status">Loading job details…</p></HrShell>;
   if (error && !job) return <HrShell breadcrumb="Job postings"><Callout variant="error" role="alert" title="Could not load job details">{error}</Callout></HrShell>;
   if (!job) return <HrShell breadcrumb="Job postings"><Callout variant="error" role="alert" title="Job details unavailable">The job response was empty.</Callout></HrShell>;
@@ -372,6 +476,7 @@ export function ProductJobDetail() {
   const canEditAssignments = !managerOptionsError && assignmentChoices.length > 0;
   const hasRubric = Boolean(job.rubric);
   const editPath = `/jobs/${encodeURIComponent(job.id)}/edit`;
+  const publicPath = publishResult ? appPublicPath(publishResult) : job.status !== 'Draft' ? `/public/jobs/${encodeURIComponent(job.slug)}` : null;
 
   return (
     <HrShell breadcrumb={<span><RouterLink to="/jobs">Job postings</RouterLink> / {job.title}</span>}>
@@ -386,6 +491,31 @@ export function ProductJobDetail() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}><JobStatusBadge status={job.status} /><span style={{ color: tokens.textSecondary, fontSize: 13 }}>Last updated: {jobDetailDate(job)}</span></div>
               <h2 style={{ margin: '0 0 8px', fontSize: 17, fontWeight: 600 }}>Job description</h2>
               <p style={{ whiteSpace: 'pre-wrap', margin: 0, lineHeight: 1.7, color: tokens.textSecondary }}>{job.description}</p>
+              {job.status === 'Draft' ? <Button sx={{ mt: 2 }} variant="contained" onClick={requestPublish} disabled={publishing || !canRequestPublish}>
+                {publishing ? 'Publishing…' : 'Publish job'}
+              </Button> : null}
+              {!publishDialogOpen && publishBlocker ? (
+                <div style={{ marginTop: 16 }}>
+                  <Callout variant="warning" role="alert" title="Job is not ready to publish">{publishBlocker}</Callout>
+                  <Button sx={{ mt: 1 }} size="small" component={RouterLink} to={publishBlocker.startsWith('Add a job title') ? editPath : `/jobs/${encodeURIComponent(job.id)}/rubric`}>
+                    {publishBlocker.startsWith('Add a job title') ? 'Edit job details' : 'Review rubric'}
+                  </Button>
+                </div>
+              ) : null}
+              {!publishDialogOpen && publishError ? <div style={{ marginTop: 16 }}><Callout variant="error" role="alert" title="Could not publish job">{publishError}</Callout></div> : null}
+              {publicPath ? (
+                <div style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${tokens.border}` }}>
+                  <h3 style={{ margin: '0 0 8px', fontSize: 14, fontWeight: 600 }}>Public job link</h3>
+                  <p style={{ margin: '0 0 12px', overflowWrap: 'anywhere', fontSize: 13, color: tokens.textSecondary }}>
+                    <RouterLink to={publicPath}>{new URL(publicPath, window.location.origin).toString()}</RouterLink>
+                  </p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <Button size="small" variant="outlined" onClick={() => void copyPublicLink(publicPath)}>Copy public link</Button>
+                    <Button size="small" variant="text" component={RouterLink} to={publicPath}>Open public page</Button>
+                  </div>
+                  {copyFeedback ? <p role="status" aria-live="polite" style={{ margin: '8px 0 0', fontSize: 13, color: copyFeedback.startsWith('Could not') ? tokens.danger : tokens.success }}>{copyFeedback}</p> : null}
+                </div>
+              ) : null}
             </Surface>
           </Section>
 
@@ -471,6 +601,24 @@ export function ProductJobDetail() {
           </Section>
         </div>
       </div>
+      <ConfirmDialog
+        open={publishDialogOpen}
+        title="Publish this job?"
+        description={`“${job.title}” will become visible to Candidates at its public job link. The approved rubric will be frozen after publication.`}
+        confirmLabel={publishing ? 'Publishing…' : 'Confirm publish'}
+        confirmDisabled={publishing || !canConfirmPublish}
+        onClose={() => { if (!publishingRef.current) setPublishDialogOpen(false); }}
+        onConfirm={() => void confirmPublish()}
+      >
+        {publishError ? (
+          <Box sx={{ mt: 2 }}>
+            <Callout variant="error" role="alert" title="Could not publish job">
+              {publishError}
+              {publishBlocker ? <p style={{ margin: '8px 0 0' }}>{publishBlocker}</p> : null}
+            </Callout>
+          </Box>
+        ) : null}
+      </ConfirmDialog>
     </HrShell>
   );
 }

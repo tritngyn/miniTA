@@ -6,7 +6,9 @@ import type {
   JobAssignmentHistoryEntry,
   JobCreateRequest,
   JobResponse,
+  JobPublishResponse,
   JobUpdateRequest,
+  PublicJobResponse,
   RubricUpdateRequest,
 } from './types';
 
@@ -23,6 +25,16 @@ export const jobsApi = {
   async get(jobId: string): Promise<JobResponse> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).get(jobId);
     return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}`);
+  },
+
+  async publish(jobId: string, csrfToken: string): Promise<JobPublishResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).publish(jobId);
+    return apiRequest<JobPublishResponse>(`/jobs/${encodeURIComponent(jobId)}/publish`, { method: 'POST', csrfToken });
+  },
+
+  async getPublicJob(slug: string): Promise<PublicJobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).getPublicJob(slug);
+    return apiRequest<PublicJobResponse>(`/public/jobs/${encodeURIComponent(slug)}`);
   },
 
   async create(input: JobCreateRequest, csrfToken: string): Promise<JobResponse> {
