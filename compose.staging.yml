@@ -1,0 +1,116 @@
+name: minita-staging
+
+x-backend: &backend
+  image: minita-staging-backend:local
+  build: ./source/backend
+
+x-database: &database
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-minita}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.staging}@db:5432/${POSTGRES_DB:-minita}
+
+x-storage: &storage
+  CV_STORAGE_DIR: /var/lib/minita/cvs
+
+x-email: &email
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_FROM: ${SMTP_FROM:-miniTA <no-reply@example.com>}
+  SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  TRACKING_PAGE_URL: ${TRACKING_PAGE_URL:-http://127.0.0.1:58180/candidate/tracking}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-minita}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.staging}
+      POSTGRES_DB: ${POSTGRES_DB:-minita}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-minita} -d ${POSTGRES_DB:-minita}"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    environment: *database
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    environment:
+      <<: [*database, *storage, *email]
+      APP_ENV: ${APP_ENV:-local}
+      CORS_ORIGINS: ${STAGING_ORIGIN:-http://127.0.0.1:58180}
+      DEMO_SEED_PASSWORD: ${DEMO_SEED_PASSWORD:-}
+      AI_RUBRIC_URL: ${AI_RUBRIC_URL:-}
+      AI_RUBRIC_MODEL: ${AI_RUBRIC_MODEL:-}
+      AI_RUBRIC_API_KEY: ${AI_RUBRIC_API_KEY:-}
+    volumes:
+      - cvdata:/var/lib/minita/cvs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/ready', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
+  matching:
+    <<: *backend
+    environment:
+      <<: [*database, *storage]
+    command: ["python", "-m", "app.applications.matching_worker", "--watch"]
+    volumes:
+      - cvdata:/var/lib/minita/cvs:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  tracking-email:
+    <<: *backend
+    environment:
+      <<: [*database, *email]
+    command: ["python", "-m", "app.tracking.worker", "--watch"]
+    depends_on:
+      api:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    ports:
+      - "${STAGING_MAILPIT_BIND:-127.0.0.1:58225}:8025"
+    restart: unless-stopped
+
+  web:
+    build: ./source/frontend
+    environment:
+      STAGING_SITE: ${STAGING_SITE:-http://:80}
+    ports:
+      - "${STAGING_HTTP_BIND:-127.0.0.1:58180}:80"
+      - "${STAGING_HTTPS_BIND:-127.0.0.1:58443}:443"
+    volumes:
+      - ./deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  cvdata:
+  caddydata:
