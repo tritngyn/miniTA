@@ -16,7 +16,6 @@ import TableRow from '@mui/material/TableRow';
 import AddIcon from '@mui/icons-material/Add';
 import WorkOutlineIcon from '@mui/icons-material/WorkOutline';
 import { ApiError } from '../../api/client';
-import { API_MODE } from '../../api/config';
 import { jobsApi } from '../../api/jobs';
 import type { AssignedManagerResponse, JobAssignmentHistoryEntry, JobPublishResponse, JobResponse } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
@@ -462,17 +461,17 @@ export function ProductJobDetail() {
     }
   };
 
-  const canRequestClose = API_MODE === 'mock' && job?.status === 'Published' && job.id === jobId &&
+  const canRequestClose = Boolean(csrfToken) && job?.status === 'Published' && job.id === jobId &&
     !closeRefreshFailed && !savingAssignments;
 
   const confirmClose = async () => {
-    if (!job || !canRequestClose || closingRef.current || assignmentSaveLock.current) return;
+    if (!job || !csrfToken || !canRequestClose || closingRef.current || assignmentSaveLock.current) return;
     closingRef.current = true;
     setClosing(true);
     setCloseError(null);
     setNotice(null);
     try {
-      const closed = await jobsApi.close(job.id);
+      const closed = await jobsApi.close(job.id, csrfToken);
       setJob(closed);
       setCloseDialogOpen(false);
       setNotice('Job closed. The public job page no longer accepts applications.');
@@ -540,7 +539,6 @@ export function ProductJobDetail() {
                     color="error"
                     variant="outlined"
                     disabled={!canRequestClose || closing}
-                    aria-describedby={API_MODE === 'real' ? 'job-close-api-status' : undefined}
                     onClick={() => {
                       setCloseError(null);
                       setCloseDialogOpen(true);
@@ -548,11 +546,6 @@ export function ProductJobDetail() {
                   >
                     Close job
                   </Button>
-                  {API_MODE === 'real' ? (
-                    <p id="job-close-api-status" style={{ margin: '8px 0 0', fontSize: 13, color: tokens.textSecondary }}>
-                      Closing jobs is waiting for the backend API.
-                    </p>
-                  ) : null}
                 </Box>
               ) : null}
               {!closeDialogOpen && closeError ? (

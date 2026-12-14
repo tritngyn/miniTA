@@ -20,6 +20,7 @@ import { ApplicantStatusForm } from './StatusUpdate';
 import type { ApplicantReviewPanel } from './MockApplicantReview';
 
 const MockApplicantReview = lazy(() => import('./MockApplicantReview'));
+const RealApplicantReview = lazy(() => import('./RealApplicantReview'));
 
 const CRITERION_TYPE_LABELS: Record<CriterionType, string> = {
   required_skill: 'Required skill',
@@ -365,13 +366,11 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
             <Callout variant="warning" role="alert" title={`${reviewTitle} access denied`}>
               You do not have permission to use this feature for this application.
             </Callout>
-          ) : API_MODE === 'real' ? (
-            <Callout variant="info" role="status" title={`${reviewTitle} unavailable`}>
-              This feature is waiting for its backend API.
-            </Callout>
           ) : (
             <Suspense fallback={<p role="status">Loading review…</p>}>
-              <MockApplicantReview key={`${applicant.id}:${user.id}:${review}`} applicant={applicant} user={user} panel={review} />
+              {API_MODE === 'real'
+                ? <RealApplicantReview key={[applicant.id, user.id, review].join(':')} applicant={applicant} user={user} panel={review} />
+                : <MockApplicantReview key={[applicant.id, user.id, review].join(':')} applicant={applicant} user={user} panel={review} />}
             </Suspense>
           )}
         </Section>

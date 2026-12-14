@@ -7,6 +7,7 @@ export interface ApiRequestOptions {
   csrfToken?: string;
   signal?: AbortSignal;
   expectedStatus?: number;
+  idempotencyKey?: string;
 }
 
 export class ApiError extends Error {
@@ -63,6 +64,8 @@ export async function apiRequestWithStatus<T>(path: string, options: ApiRequestO
   if (options.csrfToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
     headers.set('X-CSRF-Token', options.csrfToken);
   }
+
+  if (options.idempotencyKey) headers.set('Idempotency-Key', options.idempotencyKey);
 
   let response: Response;
   try {

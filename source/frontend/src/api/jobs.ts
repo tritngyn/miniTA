@@ -1,5 +1,5 @@
 import { API_MODE } from './config';
-import { ApiError, apiRequest } from './client';
+import { apiRequest } from './client';
 import type {
   AiRubricCriterion,
   AssignedManagerResponse,
@@ -33,9 +33,9 @@ export const jobsApi = {
     return apiRequest<JobPublishResponse>(`/jobs/${encodeURIComponent(jobId)}/publish`, { method: 'POST', csrfToken });
   },
 
-  async close(jobId: string): Promise<JobResponse> {
+  async close(jobId: string, csrfToken: string): Promise<JobResponse> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).close(jobId);
-    throw new ApiError(503, { code: 'JOB_CLOSE_UNAVAILABLE', message: 'Closing jobs is waiting for the backend API.' });
+    return apiRequest<JobResponse>('/jobs/' + encodeURIComponent(jobId) + '/close', { method: 'POST', csrfToken });
   },
 
   async getPublicJob(slug: string): Promise<PublicJobResponse> {
