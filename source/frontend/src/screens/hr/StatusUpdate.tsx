@@ -22,48 +22,73 @@ const OPTIONS: { value: ApplicationStatus; description: string }[] = [
   { value: 'Rejected', description: 'The candidate is not moving forward. Terminal status.' },
 ];
 
-export function ApplicantStatusForm({ applicant, busy, fieldError, onConfirm }: {
+export function ApplicantStatusForm({ applicant, canUpdateStatus, busy, refreshing, fieldError, onConfirm }: {
   applicant: ApplicantDetail;
+  canUpdateStatus: boolean;
   busy: boolean;
+  refreshing: boolean;
   fieldError?: string;
-  onConfirm: (status: ApplicationStatus) => void;
+  onConfirm: (status: ApplicationStatus) => Promise<boolean | undefined>;
 }) {
   const [selected, setSelected] = useState<ApplicationStatus | ''>('');
   const [dialogOpen, setDialogOpen] = useState(false);
-  const { allowedTransitions } = applicant.permissions;
+  const [selectionInvalidated, setSelectionInvalidated] = useState(false);
+  const allowedTransitions = canUpdateStatus ? applicant.permissions.allowedTransitions : [];
   const canConfirm = selected !== '' && allowedTransitions.includes(selected);
+  const blocked = busy || refreshing;
+
+  useEffect(() => {
+    if (selected && !canConfirm) {
+      setSelected('');
+      setDialogOpen(false);
+      setSelectionInvalidated(true);
+    }
+  }, [selected, canConfirm]);
 
   return (
     <Section title="Official status" description={`Current status: ${applicant.status}. Choose a new status.`} id="new-status">
-      <Surface>
+      {selectionInvalidated ? (
+        <Callout variant="warning" role="alert" title="Choose another status">
+          The selected transition is no longer available.
+        </Callout>
+      ) : null}
+      {canUpdateStatus ? <Surface>
         <RadioGroup
           aria-label="New application status"
           aria-invalid={fieldError ? true : undefined}
           aria-describedby={fieldError ? 'new-status-error' : undefined}
           name="new-status"
           value={selected}
-          onChange={(_, value) => setSelected(value as ApplicationStatus)}
+          onChange={(_, value) => {
+            setSelectionInvalidated(false);
+            setSelected(value as ApplicationStatus);
+          }}
         >
           {allowedTransitions.map((status) => (
             <FormControlLabel key={status} value={status} disabled={busy} control={<Radio size="small" />} label={status} />
           ))}
         </RadioGroup>
         {fieldError ? <p id="new-status-error" style={{ color: tokens.danger }}>{fieldError}</p> : null}
-        <Button sx={{ mt: 2 }} variant="contained" disabled={!canConfirm || busy} onClick={() => setDialogOpen(true)}>
+        <Button sx={{ mt: 2 }} variant="contained" disabled={!canConfirm || blocked} onClick={() => setDialogOpen(true)}>
           {busy ? 'Updating status…' : 'Update status'}
         </Button>
-      </Surface>
+      </Surface> : (
+        <Callout variant="info" title="Status update unavailable">There are no available status changes for this application.</Callout>
+      )}
       <ConfirmDialog
-        open={dialogOpen}
+        open={dialogOpen && canConfirm}
         title={`Change status to ${selected}?`}
         description={`Change ${applicant.fullName}’s official status from ${applicant.status} to ${selected}?`}
         confirmLabel="Confirm change"
-        confirmDisabled={!canConfirm || busy}
-        onClose={() => setDialogOpen(false)}
+        confirmDisabled={!canConfirm || blocked}
+        cancelDisabled={busy}
+        onClose={() => { if (!busy) setDialogOpen(false); }}
         onConfirm={() => {
-          if (!canConfirm || busy) return;
-          setDialogOpen(false);
-          onConfirm(selected);
+          if (!canConfirm || blocked) return;
+          void onConfirm(selected).then((saved) => {
+            if (saved !== undefined) setDialogOpen(false);
+            if (saved) setSelected('');
+          });
         }}
       />
     </Section>

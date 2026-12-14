@@ -1,5 +1,6 @@
 import { ApiError } from './client';
-import { jobs } from '../data/fixtures';
+import { SCORECARD_CRITERIA, isScorecardRating, type SavedScorecard, type ScorecardInput } from '../data/humanScorecard';
+import { HIRING_RECOMMENDATIONS, type Application } from '../data/types';
 import type {
   ApiErrorResponse,
   StaffUser,
@@ -9,8 +10,19 @@ import type {
   ApplicationStatusUpdateRequest, ApplicationStatusUpdateResponse, StatusHistoryItem, StatusHistoryResponse,
 } from './applicantReviewTypes';
 import { mockApplicantDetails, mockApplicantJob } from './mockApplicantFixtures';
+import { isMockJobAssignedTo } from './mockJobs';
 
-const MOCK_USER_IDS = ['mock-recruiter-01', 'mock-hiring-manager-01', 'mock-hiring-manager-02'];
+type InternalNote = Application['notes'][number];
+
+const notesByApplicant = new Map<string, InternalNote[]>([
+  ['APP-DEMO-001', [{
+    id: 'mock-note-001',
+    author: 'Maya Chen',
+    createdAt: '2025-11-20T10:00:00Z',
+    body: 'Synthetic note: confirm availability at the next interview.',
+  }]],
+]);
+const scorecardsByReviewer = new Map<string, Map<string, SavedScorecard>>();
 
 declare global {
   interface Window {
@@ -43,14 +55,9 @@ function requireUser(user: StaffUser | null): StaffUser {
   return user;
 }
 
-function isAssigned(jobId: string, user: StaffUser) {
-  const job = jobs.find((item) => item.id === jobId);
-  return Boolean(job?.hiringManagers.includes(user.name));
-}
-
 function canReadApplicant(applicant: ApplicantDetail, user: StaffUser) {
   return user.role === 'Recruiter' ||
-    (applicant.status === 'Shortlisted' && isAssigned(applicant.jobId, user));
+    (applicant.status === 'Shortlisted' && isMockJobAssignedTo(applicant.jobId, user.id));
 }
 
 function historyKey(applicationId: string) {
@@ -114,6 +121,19 @@ function applyPermissions(applicant: ApplicantDetail, user: StaffUser): Applican
       allowedTransitions,
     },
   });
+}
+
+function requireReviewPermission(
+  applicationId: string,
+  requester: StaffUser | null,
+  permission: 'canReadNotes' | 'canAddNote' | 'canSubmitScorecard',
+) {
+  const user = requireUser(requester);
+  const applicant = applyPermissions(readScopedApplicant(applicationId, user), user);
+  if (!applicant.permissions[permission]) {
+    throw new ApiError(403, { code: 'FORBIDDEN', message: 'You do not have permission to perform this review action.' });
+  }
+  return user;
 }
 
 function compareId(left: ApplicantDetail, right: ApplicantDetail) {
@@ -233,6 +253,45 @@ export const mockApplicantsApi = {
     await waitForMockResponse('history');
     readScopedApplicant(applicationId, requireUser(requester));
     return { items: readHistory(applicationId) };
+  },
+
+  getNotes(applicationId: string, requester: StaffUser | null): InternalNote[] {
+    requireReviewPermission(applicationId, requester, 'canReadNotes');
+    return structuredClone(notesByApplicant.get(applicationId) ?? []);
+  },
+
+  addNote(applicationId: string, body: string, requester: StaffUser | null): InternalNote {
+    const user = requireReviewPermission(applicationId, requester, 'canAddNote');
+    if (!body.trim()) {
+      throw new ApiError(422, { code: 'VALIDATION_ERROR', message: 'Write the note before saving.' });
+    }
+    const note = { id: crypto.randomUUID(), author: user.name, createdAt: new Date().toISOString(), body: body.trim() };
+    const notes = notesByApplicant.get(applicationId) ?? [];
+    notesByApplicant.set(applicationId, [note, ...notes]);
+    return structuredClone(note);
+  },
+
+  getScorecard(applicationId: string, requester: StaffUser | null): SavedScorecard | undefined {
+    const user = requireReviewPermission(applicationId, requester, 'canSubmitScorecard');
+    return structuredClone(scorecardsByReviewer.get(user.id)?.get(applicationId));
+  },
+
+  saveScorecard(applicationId: string, input: ScorecardInput, requester: StaffUser | null): SavedScorecard {
+    const user = requireReviewPermission(applicationId, requester, 'canSubmitScorecard');
+    const validRatings = Object.keys(input.ratings).length === SCORECARD_CRITERIA.length &&
+      SCORECARD_CRITERIA.every(({ id }) => isScorecardRating(input.ratings[id]));
+    const comments = input.comments.trim();
+    const recommendation = input.recommendation;
+    if (!validRatings || (recommendation !== undefined && !HIRING_RECOMMENDATIONS.includes(recommendation)) ||
+      (user.role === 'HiringManager' && (!comments || !recommendation))) {
+      throw new ApiError(422, { code: 'VALIDATION_ERROR', message: 'Complete the required scorecard fields.' });
+    }
+
+    const scorecard = { ...structuredClone(input), comments, savedAt: new Date().toISOString() };
+    const reviewerScorecards = scorecardsByReviewer.get(user.id) ?? new Map<string, SavedScorecard>();
+    reviewerScorecards.set(applicationId, scorecard);
+    scorecardsByReviewer.set(user.id, reviewerScorecards);
+    return structuredClone(scorecard);
   },
 
   async getCv(applicationId: string, _download: boolean, requester: StaffUser | null): Promise<{ blob: Blob; filename: string }> {

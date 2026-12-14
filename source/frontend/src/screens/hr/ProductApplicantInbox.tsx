@@ -24,7 +24,6 @@ import { HrShell } from '../../components/AppShell';
 import { PageHeader } from '../../components/PageHeader';
 import { StatusBadge } from '../../components/StatusBadge';
 import { tokens } from '../../theme';
-import { jobs as prototypeJobs } from '../../data/fixtures';
 import { formatShortDate } from '../../data/store';
 
 const STATUS_OPTIONS: ApplicationStatus[] = ['Applied', 'Under Review', 'Shortlisted', 'Hired', 'Rejected'];
@@ -94,7 +93,7 @@ export function ProductApplicantInbox() {
     jobsApi.list().then((result) => {
       if (!active) return;
       const options = API_MODE === 'mock' && user?.role === 'HiringManager'
-        ? result.filter((job) => prototypeJobs.find((fixture) => fixture.id === job.id)?.hiringManagers.includes(user.name))
+        ? result.filter((job) => job.assignedManagers.some((manager) => manager.id === user.id))
         : result;
       setJobs(options);
       setJobsError(null);

@@ -16,6 +16,7 @@ import TableRow from '@mui/material/TableRow';
 import AddIcon from '@mui/icons-material/Add';
 import WorkOutlineIcon from '@mui/icons-material/WorkOutline';
 import { ApiError } from '../../api/client';
+import { API_MODE } from '../../api/config';
 import { jobsApi } from '../../api/jobs';
 import type { AssignedManagerResponse, JobAssignmentHistoryEntry, JobPublishResponse, JobResponse } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
@@ -337,6 +338,11 @@ export function ProductJobDetail() {
   const [publishRefreshFailed, setPublishRefreshFailed] = useState(false);
   const [publishResult, setPublishResult] = useState<JobPublishResponse | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  const [closeDialogOpen, setCloseDialogOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
+  const [closeRefreshFailed, setCloseRefreshFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -371,7 +377,7 @@ export function ProductJobDetail() {
   const assignedIds = job?.assignedManagers.map((manager) => manager.id).sort().join('|') ?? '';
   const selectedIds = [...selectedManagers].sort().join('|');
   const saveAssignments = async () => {
-    if (assignmentSaveLock.current) return;
+    if (assignmentSaveLock.current || closingRef.current) return;
     if (!job || !csrfToken) {
       setError(job ? 'Your session is missing its CSRF token. Sign in again before saving.' : 'Job details are unavailable.');
       return;
@@ -456,6 +462,40 @@ export function ProductJobDetail() {
     }
   };
 
+  const canRequestClose = API_MODE === 'mock' && job?.status === 'Published' && job.id === jobId &&
+    !closeRefreshFailed && !savingAssignments;
+
+  const confirmClose = async () => {
+    if (!job || !canRequestClose || closingRef.current || assignmentSaveLock.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    setCloseError(null);
+    setNotice(null);
+    try {
+      const closed = await jobsApi.close(job.id);
+      setJob(closed);
+      setCloseDialogOpen(false);
+      setNotice('Job closed. The public job page no longer accepts applications.');
+    } catch (cause) {
+      const message = errorMessage(cause);
+      if (cause instanceof ApiError && cause.status === 409) {
+        try {
+          const current = await jobsApi.get(job.id);
+          setJob(current);
+          if (current.status !== 'Published') setCloseDialogOpen(false);
+        } catch {
+          setCloseRefreshFailed(true);
+          setCloseError(`${message} Could not refresh the job. Reopen it from Job postings to check its current status.`);
+          return;
+        }
+      }
+      setCloseError(message);
+    } finally {
+      closingRef.current = false;
+      setClosing(false);
+    }
+  };
+
   const copyPublicLink = async (path: string) => {
     setCopyFeedback(null);
     try {
@@ -494,6 +534,30 @@ export function ProductJobDetail() {
               {job.status === 'Draft' ? <Button sx={{ mt: 2 }} variant="contained" onClick={requestPublish} disabled={publishing || !canRequestPublish}>
                 {publishing ? 'Publishing…' : 'Publish job'}
               </Button> : null}
+              {job.status === 'Published' ? (
+                <Box sx={{ mt: 2 }}>
+                  <Button
+                    color="error"
+                    variant="outlined"
+                    disabled={!canRequestClose || closing}
+                    aria-describedby={API_MODE === 'real' ? 'job-close-api-status' : undefined}
+                    onClick={() => {
+                      setCloseError(null);
+                      setCloseDialogOpen(true);
+                    }}
+                  >
+                    Close job
+                  </Button>
+                  {API_MODE === 'real' ? (
+                    <p id="job-close-api-status" style={{ margin: '8px 0 0', fontSize: 13, color: tokens.textSecondary }}>
+                      Closing jobs is waiting for the backend API.
+                    </p>
+                  ) : null}
+                </Box>
+              ) : null}
+              {!closeDialogOpen && closeError ? (
+                <Box sx={{ mt: 2 }}><Callout variant="error" role="alert" title="Could not close job">{closeError}</Callout></Box>
+              ) : null}
               {!publishDialogOpen && publishBlocker ? (
                 <div style={{ marginTop: 16 }}>
                   <Callout variant="warning" role="alert" title="Job is not ready to publish">{publishBlocker}</Callout>
@@ -536,6 +600,11 @@ export function ProductJobDetail() {
                 <p style={{ margin: 0, color: tokens.textSecondary }}>No rubric has been created for this job.</p>
                 {job.status === 'Draft' ? <Button sx={{ mt: 1.5 }} size="small" variant="outlined" component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}/rubric`}>Create rubric</Button> : null}
               </>}
+              {job.status === 'Draft' ? (
+                <Button sx={{ mt: 1.5, ml: 1 }} size="small" variant="outlined" component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}/rubric/ai`}>
+                  Draft rubric with AI
+                </Button>
+              ) : null}
             </Surface>
           </Section>
         </div>
@@ -563,7 +632,7 @@ export function ProductJobDetail() {
                 <p style={{ margin: '8px 0 0', fontSize: 14 }}>{job.assignedManagers.length ? job.assignedManagers.map((manager) => manager.name).join(', ') : 'Unassigned'}</p>
               )}
               {assignmentFieldError ? <p role="alert" style={{ margin: '8px 0 0', color: tokens.danger }}>{assignmentFieldError}</p> : null}
-              {canEditAssignments ? <Button sx={{ mt: 1 }} variant="contained" onClick={() => void saveAssignments()} disabled={savingAssignments || selectedIds === assignedIds || selectedManagers.some((id) => !eligibleIds.has(id))}>{savingAssignments ? 'Saving…' : 'Save assignments'}</Button> : null}
+              {canEditAssignments ? <Button sx={{ mt: 1 }} variant="contained" onClick={() => void saveAssignments()} disabled={savingAssignments || closing || selectedIds === assignedIds || selectedManagers.some((id) => !eligibleIds.has(id))}>{savingAssignments ? 'Saving…' : 'Save assignments'}</Button> : null}
               <div style={{ marginTop: 16 }}>
                 {assignmentHistoryError ? (
                   <Callout variant="info" role="status" title="Assignment history unavailable">{assignmentHistoryError}</Callout>
@@ -617,6 +686,21 @@ export function ProductJobDetail() {
               {publishBlocker ? <p style={{ margin: '8px 0 0' }}>{publishBlocker}</p> : null}
             </Callout>
           </Box>
+        ) : null}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={closeDialogOpen}
+        title="Close this job?"
+        description={`“${job.title}” will stop accepting applications. Its public page will remain available.`}
+        confirmLabel={closing ? 'Closing…' : 'Confirm close'}
+        confirmDisabled={closing || !canRequestClose}
+        cancelDisabled={closing}
+        destructive
+        onClose={() => { if (!closingRef.current) setCloseDialogOpen(false); }}
+        onConfirm={() => void confirmClose()}
+      >
+        {closeError ? (
+          <Box sx={{ mt: 2 }}><Callout variant="error" role="alert" title="Could not close job">{closeError}</Callout></Box>
         ) : null}
       </ConfirmDialog>
     </HrShell>
