@@ -12,6 +12,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { jobs as fixtureJobs, magicLinkState } from '../src/data/fixtures.ts';
+import { dashboardFixture } from '../src/api/mockDashboard.ts';
+import { summarizeDashboard } from '../src/data/dashboardMetrics.ts';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const viteBin = [
@@ -68,6 +70,41 @@ await check('magic link: valid 1ms before 72h, expired exactly at 72h', async ()
   assert(magicLinkState(link, '2025-11-22T10:00:00.001Z') === 'expired', 'expected expired after the boundary');
 });
 
+await check('product dashboard: aggregate once per ID, use exact score boundaries and derive conversion from cohort history', async () => {
+  const completed = dashboardFixture.applications.find(({ id }) => id === 'D2');
+  const metrics = summarizeDashboard({
+    ...dashboardFixture,
+    applications: [...dashboardFixture.applications, { ...completed, history: [...completed.history, completed.history[0]] }],
+  }, 'all');
+  assert(metrics.total === 6, 'duplicate application IDs must count once');
+  assert(Object.values(metrics.counts).join(',') === '3,1,1,1,0', 'current status counts must be separate from history');
+  assert(metrics.funnel.map(({ reached }) => reached).join(',') === '5,3,2,1', 'expected stage reach 5 → 3 → 2 → 1');
+  assert(metrics.funnel.slice(1).map(({ conversion }) => conversion).join(',') === [3 / 5, 2 / 3, 1 / 2].join(','),
+    'expected rates of 60%, 66.7% and 50% for the same submission cohort');
+
+  const applications = [0, 24.99, 25, 49.99, 50, 74.99, 75, 100].map((matchScore, index) => ({
+    ...completed, id: `boundary-${index}`, matchScore, history: [],
+  }));
+  const buckets = summarizeDashboard({
+    ...dashboardFixture,
+    applications: [
+      ...applications,
+      { ...completed, id: 'unscored-pending', matchState: 'Pending', matchScore: null },
+      { ...completed, id: 'unscored-failed', matchState: 'Failed', matchScore: null },
+    ],
+  }, 'all');
+  assert(buckets.scoreBuckets.map(({ count }) => count).join(',') === '2,2,2,2', 'boundary scores must enter exactly one range');
+  assert(buckets.pending === 1 && buckets.failed === 1, 'Pending and Failed must be separate from scored applications');
+
+  const old = dashboardFixture.applications.find(({ id }) => id === 'D6');
+  const lateEvents = summarizeDashboard({
+    ...dashboardFixture,
+    applications: [...dashboardFixture.applications, { ...old, history: completed.history }],
+  }, 'all');
+  assert(lateEvents.funnel.map(({ reached }) => reached).join(',') === '5,3,2,1',
+    'a recent history event must not include a submission from before the cohort in the numerator');
+});
+
 const server = spawn(
   process.execPath,
   [viteBin, 'preview', '--port', previewPort, '--strictPort'],
@@ -91,7 +128,7 @@ async function open(route) {
   await page.waitForSelector('html[data-app-ready="true"]');
 }
 
-async function checkProductTracking() {
+async function checkRealModeRoutes() {
   const realBaseUrl = 'http://127.0.0.1:4176';
   const trackingPath = `${realBaseUrl}/candidate/tracking`;
   const apiPath = `${realBaseUrl}/api/public/tracking/view`;
@@ -224,6 +261,31 @@ async function checkProductTracking() {
         }
       });
     }
+
+    await check('product dashboard: real mode waits for the Dashboard API without requesting fixture metrics', async () => {
+      const dashboardPage = await realContext.newPage();
+      const requests = [];
+      await dashboardPage.route((url) => url.pathname.startsWith('/api/'), async (route) => {
+        const pathname = new URL(route.request().url()).pathname;
+        requests.push(pathname);
+        if (pathname === '/api/auth/session') {
+          await route.fulfill({ json: {
+            user: { id: 'dashboard-recruiter', name: 'Dashboard Recruiter', email: 'dashboard@example.test', role: 'Recruiter' },
+            csrfToken: 'synthetic-session',
+          } });
+        } else {
+          await route.fulfill({ status: 503, json: { code: 'UNAVAILABLE', message: 'Unexpected API request.' } });
+        }
+      });
+      try {
+        await dashboardPage.goto(`${realBaseUrl}/dashboard`, { waitUntil: 'commit' });
+        await dashboardPage.getByRole('status').filter({ hasText: 'Dashboard metrics are waiting for the backend API.' }).waitFor({ timeout: 20000 });
+        assert(await dashboardPage.getByRole('table').count() === 0, 'real mode must not render mock metrics');
+        assert(requests.length > 0 && requests.every((path) => path === '/api/auth/session'), 'pending dashboard must only check the staff session');
+      } finally {
+        await dashboardPage.close();
+      }
+    });
   } finally {
     await realContext.close();
     realServer.kill();
@@ -1176,7 +1238,7 @@ try {
     await page.waitForURL('**/login');
   });
 
-  await checkProductTracking();
+  await checkRealModeRoutes();
 
   await check('candidate product routes open directly without staff authentication', async () => {
     await open('/public/jobs/backend-engineer-2026');
@@ -2448,6 +2510,74 @@ try {
     const text = await summary.innerText();
     assert(text.includes('Applications\n6'), `unexpected application total: ${text.replace(/\n/g, ' ')}`);
     await page.getByText('All shown jobs').waitFor();
+  });
+
+  await check('product dashboard: Recruiter sees current counts, score buckets and history conversion with a reversible job filter', async () => {
+    await productLogin();
+    const counts = page.getByRole('table', { name: 'Applications by job and status' });
+    const total = counts.getByRole('row', { name: /All shown jobs/ });
+    const firstJob = counts.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'JOB-PUB', exact: true }) });
+    const funnel = page.getByRole('table', { name: '30-day pipeline conversion' });
+    const scoreRanges = page.getByRole('list', { name: 'Completed score ranges' });
+    await total.getByRole('cell', { name: '6', exact: true }).waitFor();
+    assert((await total.getByRole('cell').allTextContents()).join(',') === '3,1,1,1,0,6', 'current status totals are incorrect');
+    assert((await firstJob.getByRole('cell').allTextContents()).join(',') === '2,1,1,1,0,5', 'JOB-PUB must include the current status of D6');
+    assert((await scoreRanges.getByRole('listitem').allTextContents()).join('|') === '[0, 25)1|[25, 50)0|[50, 75)2|[75, 100]1',
+      'completed score counts must match the fixture ranges');
+    const scores = page.getByRole('region', { name: 'Matching score distribution' });
+    assert((await scores.locator('dl').innerText()).replace(/\s+/g, ' ') === 'Pending 1 Failed / N/A 1', 'unscored states must be displayed separately');
+    assert((await funnel.getByRole('cell').allTextContents()).join(',') === '5,N/A,3,60%,2,66.7%,1,50%',
+      'rendered stage reach and conversion must use TC-25 expectations');
+
+    await page.getByRole('combobox', { name: 'Job' }).click();
+    await page.getByRole('option', { name: 'JOB-PUB-2', exact: true }).click();
+    assert((await total.getByRole('cell').allTextContents()).join(',') === '1,0,0,0,0,1', 'the filtered job must contain only D5');
+    assert(await firstJob.count() === 0, 'filter must exclude JOB-PUB');
+    assert((await scoreRanges.getByRole('listitem').allTextContents()).join('|') === '[0, 25)0|[25, 50)0|[50, 75)0|[75, 100]1',
+      'only D5 at 100% should remain after filtering');
+    assert((await scores.locator('dl').innerText()).replace(/\s+/g, ' ') === 'Pending 0 Failed / N/A 0', 'filter must scope unscored states');
+    assert((await funnel.getByRole('cell').allTextContents()).join(',') === '1,N/A,0,0%,0,N/A,0,N/A',
+      'D5 must reach only Applied, with N/A for zero denominators');
+    await page.getByRole('button', { name: 'Clear job filter' }).click();
+    await total.getByRole('cell', { name: '6', exact: true }).waitFor();
+    await funnel.getByText('66.7%', { exact: true }).waitFor();
+  });
+
+  await check('product dashboard: empty metrics and one-shot load failure are distinct from Retry success', async () => {
+    await productLogin();
+    const counts = page.getByRole('table', { name: 'Applications by job and status' });
+    await counts.waitFor();
+    await spaGo('/applicants');
+    await page.evaluate(() => { window.__MINITA_DASHBOARD_MOCK_FAILURE__ = 'Synthetic metrics load failed.'; });
+    await spaGo('/dashboard');
+    await page.getByRole('alert').filter({ hasText: 'Synthetic metrics load failed.' }).waitFor();
+    assert(await counts.count() === 0, 'failed loads must not show fixture numbers');
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await counts.getByRole('row', { name: /All shown jobs/ }).getByRole('cell', { name: '6', exact: true }).waitFor();
+
+    await spaGo('/applicants');
+    await page.evaluate(() => { window.__MINITA_DASHBOARD_MOCK_EMPTY__ = true; });
+    await spaGo('/dashboard');
+    await page.getByText('No applications yet', { exact: true }).waitFor();
+    const total = counts.getByRole('row', { name: /All shown jobs/ });
+    assert((await total.getByRole('cell').allTextContents()).join(',') === '0,0,0,0,0,0', 'empty dashboard must show zero current status counts');
+    const scoreRanges = page.getByRole('list', { name: 'Completed score ranges' });
+    assert((await scoreRanges.getByRole('listitem').allTextContents()).join('|') === '[0, 25)0|[25, 50)0|[50, 75)0|[75, 100]0',
+      'empty dashboard must show zero score counts');
+    const funnel = page.getByRole('table', { name: '30-day pipeline conversion' });
+    assert((await funnel.getByRole('cell').allTextContents()).join(',') === '0,N/A,0,N/A,0,N/A,0,N/A',
+      'every zero-denominator rate must display N/A for an empty dataset');
+  });
+
+  await check('product dashboard: only authorized Recruiters can open the route', async () => {
+    await open('/dashboard');
+    await page.getByRole('heading', { name: 'Sign in to miniTA' }).waitFor();
+    assert(new URL(page.url()).pathname === '/login', 'signed-out users must be redirected to login');
+    await fillByLabel('Work email', 'marco.silva@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByText('Your account does not have access').waitFor();
+    assert(new URL(page.url()).pathname === '/access-denied', 'Hiring Manager must be redirected to access denied');
   });
 
   await check('candidate pages run at 390px without horizontal overflow', async () => {
