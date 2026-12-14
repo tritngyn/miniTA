@@ -119,6 +119,7 @@ def _serialize_job(db: Session, job: Job) -> JobDetailOut:
                     criterion_type=c.criterion_type,
                     weight=f"{Decimal(c.weight):.2f}",
                     min_months=c.min_months,
+                    aliases=c.aliases,
                     display_order=c.display_order,
                 )
                 for c in job.rubric.criteria
@@ -420,15 +421,21 @@ def update_rubric(
     rubric.status = "Draft"
     rubric.approved_by_id = None
     rubric.approved_at = None
+    previous_aliases = {(c.id, c.name, c.criterion_type): c.aliases for c in rubric.criteria}
     rubric.criteria.clear()
     db.flush()
 
     for idx, item in enumerate(payload.criteria, start=1):
+        name = item.name.strip()
+        aliases = item.aliases if "aliases" in item.model_fields_set else previous_aliases.get(
+            (item.id, name, item.criterion_type), []
+        )
         rubric.criteria.append(
             RubricCriterion(
                 id=item.id or f"crit_{uuid.uuid4().hex[:12]}",
                 rubric_id=rubric.id,
-                name=item.name.strip(),
+                name=name,
+                aliases=aliases,
                 criterion_type=item.criterion_type,
                 weight=item.weight.quantize(Decimal("0.01")),
                 min_months=item.min_months,

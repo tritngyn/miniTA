@@ -141,6 +141,52 @@ def test_matching_boundaries_negation_and_experience():
     assert score == 0
 
 
+@pytest.mark.parametrize("cv, expected", [
+    ("3 years of experience with React. Built interfaces with MUI.", "100.00"),
+    ("React: 24 months. Built interfaces with Material-UI.", "100.00"),
+    ("24 months of experience with ReactJS. Built interfaces with MUI.", "100.00"),
+    ("React.js experience: 2 years. Built interfaces with Material-UI.", "100.00"),
+    ("23 months with React.js. Built interfaces with MUI.", "33.33"),
+    ("React Development: 2 years. Built interfaces with Material UI.", "100.00"),
+    ("3 years with Vue and 1 year with React. Built interfaces with MUI.", "33.33"),
+    ("23 months with React. Built interfaces with XMUI.", "0.00"),
+    ("No 3 years of experience with React. No MUI experience.", "0.00"),
+])
+def test_matching_skill_aliases_and_react_experience(cv, expected):
+    criteria = [
+        RubricCriterion(
+            id="react-experience", name="React Development", criterion_type="experience",
+            min_months=24, aliases=["React", "ReactJS", "React.js"],
+            weight=Decimal("66.67"), display_order=1,
+        ),
+        RubricCriterion(
+            id="material-ui", name="Material UI", criterion_type="preferred_skill",
+            aliases=["MUI", "Material-UI"], weight=Decimal("33.33"), display_order=2,
+        ),
+    ]
+
+    score, breakdown = match_criteria(cv, criteria)
+
+    assert score == Decimal(expected)
+    assert all(item.evidence_excerpt in cv for item in breakdown if item.evidence_excerpt)
+
+
+@pytest.mark.parametrize("cv, expected", [
+    ("Used TS on the project.", "100.00"),
+    ("Used TypeScript and TS on the project.", "100.00"),
+    ("Used MTS on the project.", "0.00"),
+    ("Used TS on the project, no TypeScript work.", "100.00"),
+])
+def test_matching_aliases_are_literal_and_count_once(cv, expected):
+    criterion = RubricCriterion(
+        id="typescript", name="TypeScript", criterion_type="required_skill",
+        aliases=["TS"], weight=Decimal("100.00"), display_order=1,
+    )
+    score, evidence = match_criteria(cv, [criterion])
+    assert score == Decimal(expected)
+    assert len(evidence) == 1
+
+
 def test_matching_worker_rolls_back_partial_result_and_retries(client, review_data, monkeypatch):
     ids = review_data.app_ids
     with SessionLocal.begin() as db:

@@ -26,10 +26,14 @@ def _criterion_pattern(criterion: RubricCriterion) -> re.Pattern[str]:
         label = LABEL_DURATION.sub("", label).strip()
         label = re.sub(r"^(?:work )?experience (?:with|in) ", "", label)
         label = label.removesuffix(" experience").strip()
-    escaped = re.escape(label)
-    if not escaped:
+    names = {label, *(_normalize(alias) for alias in criterion.aliases or [])}
+    names.discard("")
+    if not names:
         return re.compile(r"(?!)")
-    skill = rf"(?<![\w+#]){escaped}(?![\w+#])"
+
+    # Try longer variants first when one is a prefix of another, e.g. React and React.js.
+    alternatives = "|".join(re.escape(name) for name in sorted(names, key=lambda name: (-len(name), name)))
+    skill = rf"(?<![\w+#])(?:{alternatives})(?![\w+#])"
     if criterion.criterion_type != "experience":
         return re.compile(skill)
 
