@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { ScreenLink as RouterLink, useScreenNavigate, useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Typography from '@mui/material/Typography';
 import { HrShell } from '../../components/AppShell';
 import { PageHeader } from '../../components/PageHeader';
-import { Field } from '../../components/FormField';
 import { Callout } from '../../components/Callout';
 import { Surface } from '../../components/Surface';
 import { useDemo } from '../../data/store';
@@ -17,15 +17,9 @@ export function AiDraftInput() {
   const scenario = searchParams.get('state');
   const job = jobs.find((item) => item.id === (searchParams.get('job') ?? 'JOB-FE')) ?? jobs[0];
 
-  const [jd, setJd] = useState(job.description);
-  const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(scenario === 'loading');
 
-  const jdError = jd.trim() ? undefined : 'Paste the job description before generating a draft.';
-
   const generate = () => {
-    setAttempted(true);
-    if (jdError) return;
     setBusy(true);
     setTimeout(() => navigate(`/screens/SCR-11?job=${job.id}`), 800);
   };
@@ -71,30 +65,17 @@ export function AiDraftInput() {
         </div>
       ) : null}
 
-      <Box component="form" noValidate onSubmit={(event) => event.preventDefault()} sx={{ maxWidth: 760 }}>
+      <Box sx={{ maxWidth: 760 }}>
         <Surface padding="20px">
           <Callout variant="info">
             Only the job description and your instructions are sent. Candidate details, CVs and applications
             are never sent to the assistant.
           </Callout>
 
-          <div style={{ marginTop: 16 }}>
-            <Field
-              id="ai-jd-input"
-              label="Job description"
-              required
-              multiline
-              minRows={10}
-              value={jd}
-              onChange={(event) => setJd(event.target.value)}
-              error={attempted && Boolean(jdError)}
-              helperText={
-                attempted && jdError
-                  ? jdError
-                  : 'Include responsibilities and must-have qualifications; the proposal is only as specific as this text.'
-              }
-            />
-          </div>
+          <Typography component="h2" variant="h6" sx={{ mt: 2 }}>Saved job description</Typography>
+          <Typography sx={{ mt: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {job.description}
+          </Typography>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 18 }}>
             <Button variant="contained" onClick={generate} disabled={busy}>

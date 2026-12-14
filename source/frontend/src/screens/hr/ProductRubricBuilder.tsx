@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import Alert from '@mui/material/Alert';
@@ -10,6 +10,7 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import { ApiError } from '../../api/client';
+import { API_MODE } from '../../api/config';
 import { jobsApi } from '../../api/jobs';
 import type { CriterionType, JobResponse, RubricCriterionInput, ScreeningQuestionInput } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
@@ -28,6 +29,7 @@ interface CriterionDraft {
   criterionType: CriterionType;
   weight: string;
   minMonths: string;
+  aliases: string;
 }
 
 interface QuestionDraft {
@@ -37,7 +39,8 @@ interface QuestionDraft {
   displayOrder?: number;
 }
 
-const newCriterion = (): CriterionDraft => ({ name: '', criterionType: 'required_skill', weight: '', minMonths: '' });
+const newCriterion = (): CriterionDraft => ({ name: '', criterionType: 'required_skill', weight: '', minMonths: '', aliases: '' });
+const parseAliases = (value: string): string[] => value.split(',').map((alias) => alias.trim()).filter(Boolean);
 const toCents = (value: string): number | null => {
   const normalized = value.trim();
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
@@ -47,11 +50,12 @@ const toCents = (value: string): number | null => {
 };
 const messageFor = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed. Try again.';
 
-export function ProductRubricBuilder() {
+export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriterionInput[] } = {}) {
+  const navigate = useNavigate();
   const [searchParams] = useScreenSearchParams();
   const jobId = searchParams.get('job');
   const validationScenario = searchParams.get('state') === 'error';
-  const { csrfToken } = useAuth();
+  const { csrfToken, refreshSession } = useAuth();
   const [job, setJob] = useState<JobResponse | null>(null);
   const [criteria, setCriteria] = useState<CriterionDraft[]>([]);
   const [questions, setQuestions] = useState<QuestionDraft[]>([]);
@@ -59,6 +63,8 @@ export function ProductRubricBuilder() {
   const [savingRubric, setSavingRubric] = useState(false);
   const [savingQuestions, setSavingQuestions] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [generatingDraft, setGeneratingDraft] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [rubricDirty, setRubricDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -66,9 +72,12 @@ export function ProductRubricBuilder() {
   const rubricSaveLock = useRef(false);
   const questionsSaveLock = useRef(false);
   const approvalLock = useRef(false);
+  const draftRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let active = true;
+    setGeneratingDraft(false);
+    setDraftError(null);
     if (!jobId) {
       setError('A job ID is required to edit a rubric.');
       setLoading(false);
@@ -77,9 +86,14 @@ export function ProductRubricBuilder() {
     jobsApi.get(jobId).then((result) => {
       if (!active) return;
       setJob(result);
-      setCriteria((result.rubric?.criteria ?? []).map((criterion) => ({
-        id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
-        weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+      const preview = result.status === 'Draft' ? aiCriteria : undefined;
+      const source = preview ?? result.rubric?.criteria ?? [];
+      setRubricDirty(Boolean(preview));
+      setCriteria(source.map((criterion) => ({
+        id: 'id' in criterion && typeof criterion.id === 'string' ? criterion.id : undefined,
+        name: criterion.name, criterionType: criterion.criterionType,
+        weight: String(criterion.weight), minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+        aliases: (criterion.aliases ?? []).join(', '),
       })));
       setQuestions(result.screeningQuestions.map((question) => ({
         id: question.id, prompt: question.prompt, isRequired: question.isRequired, displayOrder: question.displayOrder,
@@ -87,8 +101,12 @@ export function ProductRubricBuilder() {
     }).catch((cause: unknown) => {
       if (active) setError(messageFor(cause));
     }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [jobId]);
+    return () => {
+      active = false;
+      draftRequest.current?.abort();
+      draftRequest.current = null;
+    };
+  }, [jobId, aiCriteria]);
 
   const totalCents = useMemo(() => criteria.reduce((sum, criterion) => sum + (toCents(criterion.weight) ?? 0), 0), [criteria]);
   const totalWeight = (totalCents / 100).toFixed(2).replace(/\.00$/, '');
@@ -96,10 +114,44 @@ export function ProductRubricBuilder() {
   const nameErrors = criteria.map((criterion) => criterion.name.trim() ? undefined : 'Enter a criterion description.');
   const experienceErrors = criteria.map((criterion) => criterion.criterionType !== 'experience' || (/^\d+$/.test(criterion.minMonths) && Number(criterion.minMonths) > 0)
     ? undefined : 'Enter experience in months (a positive whole number).');
-  const criteriaValid = criteria.length > 0 && weightErrors.every((value) => !value) && nameErrors.every((value) => !value) && experienceErrors.every((value) => !value);
+  const aliasErrors = criteria.map((criterion) => {
+    const aliases = parseAliases(criterion.aliases);
+    return aliases.length > 12 || aliases.some((alias) => [...alias].length > 100)
+      ? 'Enter up to 12 aliases, each 100 characters or fewer.'
+      : undefined;
+  });
+  const criteriaValid = criteria.length > 0 && weightErrors.every((value) => !value) && nameErrors.every((value) => !value) && experienceErrors.every((value) => !value) && aliasErrors.every((value) => !value);
   const totalValid = totalCents === 10000;
   const readOnly = Boolean(job && job.status !== 'Draft');
   const approved = job?.rubric?.status === 'Approved';
+  const rubricBusy = savingRubric || approving || generatingDraft;
+
+  const generateDraft = async () => {
+    if (!job || readOnly || !csrfToken || draftRequest.current ||
+        rubricSaveLock.current || questionsSaveLock.current || approvalLock.current) return;
+    const controller = new AbortController();
+    draftRequest.current = controller;
+    setGeneratingDraft(true);
+    setDraftError(null);
+    try {
+      const preview = await jobsApi.generateRubricDraft(job.id, csrfToken, controller.signal);
+      if (!controller.signal.aborted) {
+        navigate(`/jobs/${encodeURIComponent(job.id)}/rubric/ai/review`, {
+          state: { jobId: job.id, criteria: preview.criteria },
+        });
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setDraftError(messageFor(cause));
+        if (cause instanceof ApiError && cause.status === 401) void refreshSession();
+      }
+    } finally {
+      if (draftRequest.current === controller) {
+        draftRequest.current = null;
+        setGeneratingDraft(false);
+      }
+    }
+  };
 
   const updateCriterion = (index: number, patch: Partial<CriterionDraft>) => {
     setCriteria((current) => current.map((criterion, itemIndex) => itemIndex === index ? { ...criterion, ...patch } : criterion));
@@ -109,12 +161,14 @@ export function ProductRubricBuilder() {
 
   const saveRubric = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (rubricSaveLock.current || approvalLock.current) return;
+    if (rubricSaveLock.current || approvalLock.current || draftRequest.current) return;
     setError(null); setNotice(null); setFieldErrors({});
     if (!job || readOnly) return;
     const nextErrors: Record<string, string> = {};
     if (criteria.length === 0) nextErrors.criteria = 'Add at least one criterion.';
     criteria.forEach((criterion, index) => {
+      const aliasError = aliasErrors[index];
+      if (aliasError) nextErrors['aliases-' + index] = aliasError;
       if (!criterion.name.trim()) nextErrors[`name-${index}`] = 'Enter a criterion description.';
       if (toCents(criterion.weight) === null) nextErrors[`weight-${index}`] = 'Enter a positive weight with up to two decimal places.';
       if (criterion.criterionType === 'experience' && (!/^\d+$/.test(criterion.minMonths) || Number(criterion.minMonths) < 1)) {
@@ -127,16 +181,22 @@ export function ProductRubricBuilder() {
     const body: RubricCriterionInput[] = criteria.map((criterion, index) => ({
       ...(criterion.id ? { id: criterion.id } : {}), name: criterion.name.trim(),
       criterionType: criterion.criterionType, weight: criterion.weight.trim(),
+      aliases: parseAliases(criterion.aliases),
       ...(criterion.criterionType === 'experience' ? { minMonths: Number(criterion.minMonths) } : {}), displayOrder: index + 1,
     }));
     rubricSaveLock.current = true;
     setSavingRubric(true);
     try {
       const updated = await jobsApi.updateRubric(job.id, { criteria: body }, csrfToken);
+      if (aiCriteria && API_MODE === 'real') {
+        navigate(`/jobs/${encodeURIComponent(job.id)}/rubric`, { replace: true });
+        return;
+      }
       setJob(updated);
       setCriteria((updated.rubric?.criteria ?? []).map((criterion) => ({
         id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
-        weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+        weight: String(criterion.weight), minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+        aliases: (criterion.aliases ?? []).join(', '),
       })));
       setRubricDirty(false);
       setNotice(approved ? 'Rubric changes saved. Approval is required again before this rubric can be used.' : 'Rubric draft saved. Approve it explicitly when the weights total exactly 100%.');
@@ -147,7 +207,7 @@ export function ProductRubricBuilder() {
   };
 
   const approveRubric = async () => {
-    if (!job || readOnly || !csrfToken || rubricSaveLock.current || questionsSaveLock.current || approvalLock.current || rubricDirty || !criteriaValid || !totalValid) return;
+    if (!job || readOnly || !csrfToken || rubricSaveLock.current || questionsSaveLock.current || approvalLock.current || draftRequest.current || rubricDirty || !criteriaValid || !totalValid) return;
     approvalLock.current = true;
     setApproving(true); setError(null); setNotice(null);
     try {
@@ -161,7 +221,7 @@ export function ProductRubricBuilder() {
   };
 
   const saveQuestions = async () => {
-    if (questionsSaveLock.current) return;
+    if (questionsSaveLock.current || draftRequest.current) return;
     if (!job || readOnly) return;
     const blankIndex = questions.findIndex((question) => !question.prompt.trim());
     if (blankIndex >= 0) { setFieldErrors({ [`question-${blankIndex}`]: 'Enter a screening question.' }); return; }
@@ -188,9 +248,18 @@ export function ProductRubricBuilder() {
 
   return (
     <HrShell breadcrumb={<span><RouterLink to="/jobs">Job postings</RouterLink> / <RouterLink to={`/jobs/${encodeURIComponent(job.id)}`}>{job.title}</RouterLink> / Rubric</span>}>
-      <PageHeader title="Manual rubric builder" description="Define job-specific evaluation criteria, weights and candidate screening questions." actions={<Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>Back to job</Button>} />
+      <PageHeader title={aiCriteria ? 'Review AI rubric draft' : 'Manual rubric builder'}
+        description={aiCriteria ? 'Review and edit the suggested criteria before saving them to the job.' : 'Define job-specific evaluation criteria, weights and candidate screening questions.'}
+        actions={<Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>Back to job</Button>} />
+      {API_MODE === 'real' && !readOnly && !aiCriteria ? (
+        <Button type="button" variant="outlined" sx={{ mb: 2 }} aria-busy={generatingDraft}
+          disabled={rubricBusy || savingQuestions || !csrfToken} onClick={() => void generateDraft()}>
+          {generatingDraft ? 'Generating draft…' : 'Draft with AI assistant'}
+        </Button>
+      ) : null}
       <div style={{ marginBottom: 20, display: 'flex', gap: 12, alignItems: 'center' }}><JobStatusBadge status={job.status} /><span style={{ color: tokens.textSecondary, fontSize: 14 }}>{job.rubric?.status ?? 'No rubric saved'}</span></div>
       {error ? <div style={{ marginBottom: 16 }}><Callout variant="error" role="alert" title="Could not save changes">{error}</Callout></div> : null}
+      {draftError ? <div style={{ marginBottom: 16 }}><Callout variant="error" role="alert" title="Could not generate an AI draft">{draftError}</Callout></div> : null}
       {notice ? <div style={{ marginBottom: 16 }}><Callout variant="success" role="status">{notice}</Callout></div> : null}
       {validationScenario ? <Alert severity="error" role="alert" sx={{ mb: 2 }}>Correct invalid weights and make the total exactly 100% before approval.</Alert> : null}
       {readOnly ? <Alert severity="info" sx={{ mb: 2 }}>Rubrics are read-only after publication or closure.</Alert> : null}
@@ -203,13 +272,24 @@ export function ProductRubricBuilder() {
             <div style={{ display: 'grid', gap: 16 }}>
               {criteria.map((criterion, index) => (
                 <Box key={criterion.id ?? `new-${index}`} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'minmax(220px, 1.5fr) minmax(180px, 1fr) 130px 140px 44px' }, gap: 1.5, alignItems: 'start', pb: 1.75, borderBottom: `1px solid ${tokens.border}` }}>
-                  <Field id={`criterion-description-${index}`} label="Criterion description" required value={criterion.name} disabled={readOnly || savingRubric || approving} onChange={(event) => updateCriterion(index, { name: event.target.value })} error={Boolean(fieldErrors[`name-${index}`] || fieldErrors[`criteria.${index}`])} helperText={fieldErrors[`name-${index}`] ?? fieldErrors[`criteria.${index}`]} />
-                  <Field id={`criterion-type-${index}`} select label="Criterion type" value={criterion.criterionType} disabled={readOnly || savingRubric || approving} onChange={(event) => updateCriterion(index, { criterionType: event.target.value as CriterionType })}>
+                  <Field id={`criterion-description-${index}`} label="Criterion description" required value={criterion.name} disabled={readOnly || rubricBusy} onChange={(event) => updateCriterion(index, { name: event.target.value })} error={Boolean(fieldErrors[`name-${index}`] || fieldErrors[`criteria.${index}`])} helperText={fieldErrors[`name-${index}`] ?? fieldErrors[`criteria.${index}`]} />
+                  <Field id={`criterion-type-${index}`} select label="Criterion type" value={criterion.criterionType} disabled={readOnly || rubricBusy} onChange={(event) => updateCriterion(index, { criterionType: event.target.value as CriterionType })}>
                     <MenuItem value="required_skill">Required skill</MenuItem><MenuItem value="preferred_skill">Preferred skill</MenuItem><MenuItem value="experience">Experience</MenuItem>
                   </Field>
-                  <Field id={`criterion-weight-${index}`} label="Weight (%)" required value={criterion.weight} disabled={readOnly || savingRubric || approving} inputProps={{ inputMode: 'decimal' }} onChange={(event) => updateCriterion(index, { weight: event.target.value })} error={Boolean(fieldErrors[`weight-${index}`] || weightErrors[index])} helperText={fieldErrors[`weight-${index}`] ?? weightErrors[index] ?? 'Positive'} />
-                  {criterion.criterionType === 'experience' ? <Field id={`criterion-months-${index}`} label="Minimum months" required value={criterion.minMonths} disabled={readOnly || savingRubric || approving} inputProps={{ inputMode: 'numeric' }} onChange={(event) => updateCriterion(index, { minMonths: event.target.value })} error={Boolean(fieldErrors[`months-${index}`] || experienceErrors[index])} helperText={fieldErrors[`months-${index}`] ?? experienceErrors[index] ?? 'Whole number'} /> : <div />}
-                  {!readOnly ? <IconButton aria-label={`Remove criterion ${index + 1}`} disabled={savingRubric || approving} onClick={() => { setCriteria((current) => current.filter((_, itemIndex) => itemIndex !== index)); setRubricDirty(true); }}><DeleteOutlineIcon /></IconButton> : null}
+                  <Field id={`criterion-weight-${index}`} label="Weight (%)" required value={criterion.weight} disabled={readOnly || rubricBusy} inputProps={{ inputMode: 'decimal' }} onChange={(event) => updateCriterion(index, { weight: event.target.value })} error={Boolean(fieldErrors[`weight-${index}`] || weightErrors[index])} helperText={fieldErrors[`weight-${index}`] ?? weightErrors[index] ?? 'Positive'} />
+                  {criterion.criterionType === 'experience' ? <Field id={`criterion-months-${index}`} label="Minimum months" required value={criterion.minMonths} disabled={readOnly || rubricBusy} inputProps={{ inputMode: 'numeric' }} onChange={(event) => updateCriterion(index, { minMonths: event.target.value })} error={Boolean(fieldErrors[`months-${index}`] || experienceErrors[index])} helperText={fieldErrors[`months-${index}`] ?? experienceErrors[index] ?? 'Whole number'} /> : <div />}
+                  {!readOnly ? <IconButton aria-label={`Remove criterion ${index + 1}`} disabled={rubricBusy} onClick={() => { setCriteria((current) => current.filter((_, itemIndex) => itemIndex !== index)); setRubricDirty(true); }}><DeleteOutlineIcon /></IconButton> : null}
+                  <Box sx={{ gridColumn: { xs: '1 / -1', md: '1 / 3' } }}>
+                    <Field
+                      id={'criterion-aliases-' + index}
+                      label="Matching aliases"
+                      value={criterion.aliases}
+                      disabled={readOnly || rubricBusy}
+                      onChange={(event) => updateCriterion(index, { aliases: event.target.value })}
+                      error={Boolean(fieldErrors['aliases-' + index] || aliasErrors[index])}
+                      helperText={fieldErrors['aliases-' + index] ?? aliasErrors[index] ?? 'Separate alternate names with commas.'}
+                    />
+                  </Box>
                 </Box>
               ))}
             </div>
@@ -219,33 +299,33 @@ export function ProductRubricBuilder() {
               <span>{totalValid ? 'Weights total exactly 100%.' : 'Adjust the criteria weights so the total equals exactly 100%.'}</span>
             </div>
             {!readOnly ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 18 }}>
-              <Button type="button" variant="outlined" startIcon={<AddIcon />} disabled={savingRubric || approving} onClick={() => { setCriteria((current) => [...current, newCriterion()]); setRubricDirty(true); }}>Add criterion</Button>
-              <Button type="submit" variant="contained" disabled={savingRubric || approving || !criteriaValid}>{savingRubric ? 'Saving…' : 'Save rubric draft'}</Button>
-              <Button type="button" variant="outlined" onClick={() => void approveRubric()} disabled={approving || savingRubric || savingQuestions || rubricDirty || !criteriaValid || !totalValid || !job.rubric || approved}>{approving ? 'Approving…' : approved ? 'Approved' : 'Approve rubric'}</Button>
+              <Button type="button" variant="outlined" startIcon={<AddIcon />} disabled={rubricBusy} onClick={() => { setCriteria((current) => [...current, newCriterion()]); setRubricDirty(true); }}>Add criterion</Button>
+              <Button type="submit" variant="contained" disabled={rubricBusy || !criteriaValid}>{savingRubric ? 'Saving…' : 'Save rubric draft'}</Button>
+              <Button type="button" variant="outlined" onClick={() => void approveRubric()} disabled={rubricBusy || savingQuestions || rubricDirty || !criteriaValid || !totalValid || !job.rubric || approved}>{approving ? 'Approving…' : approved ? 'Approved' : 'Approve rubric'}</Button>
             </div> : null}
             {rubricDirty && !readOnly ? <p role="status" style={{ color: tokens.textSecondary, fontSize: 13 }}>Save your rubric changes before approval.</p> : null}
           </Box>
         </Surface>
       </Section>
 
-      <Section title="Candidate screening questions" description="These questions are job application fields, separate from rubric scoring criteria." id="screening-questions">
+      {!aiCriteria ? <Section title="Candidate screening questions" description="These questions are job application fields, separate from rubric scoring criteria." id="screening-questions">
         <Surface>
           {questions.length === 0 ? <p style={{ marginTop: 0, color: tokens.textSecondary }}>No screening questions added.</p> : null}
           <div style={{ display: 'grid', gap: 16 }}>
             {questions.map((question, index) => (
               <Box key={question.id ?? `question-${index}`} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr auto', md: '1fr auto auto' }, gap: 1.5, alignItems: 'start' }}>
-                <Field id={`screening-question-${index}`} label={`Question ${index + 1}`} required multiline minRows={2} value={question.prompt} disabled={readOnly || savingQuestions} onChange={(event) => setQuestions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, prompt: event.target.value } : item))} error={Boolean(fieldErrors[`question-${index}`])} helperText={fieldErrors[`question-${index}`]} />
-                <FormControlLabel control={<Checkbox checked={question.isRequired} disabled={readOnly || savingQuestions} onChange={(event) => setQuestions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, isRequired: event.target.checked } : item))} />} label="Required" />
-                {!readOnly ? <IconButton aria-label={`Remove question ${index + 1}`} disabled={savingQuestions} onClick={() => setQuestions((current) => current.filter((_, itemIndex) => itemIndex !== index))}><DeleteOutlineIcon /></IconButton> : null}
+                <Field id={`screening-question-${index}`} label={`Question ${index + 1}`} required multiline minRows={2} value={question.prompt} disabled={readOnly || savingQuestions || generatingDraft} onChange={(event) => setQuestions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, prompt: event.target.value } : item))} error={Boolean(fieldErrors[`question-${index}`])} helperText={fieldErrors[`question-${index}`]} />
+                <FormControlLabel control={<Checkbox checked={question.isRequired} disabled={readOnly || savingQuestions || generatingDraft} onChange={(event) => setQuestions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, isRequired: event.target.checked } : item))} />} label="Required" />
+                {!readOnly ? <IconButton aria-label={`Remove question ${index + 1}`} disabled={savingQuestions || generatingDraft} onClick={() => setQuestions((current) => current.filter((_, itemIndex) => itemIndex !== index))}><DeleteOutlineIcon /></IconButton> : null}
               </Box>
             ))}
           </div>
           {!readOnly ? <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
-            <Button variant="outlined" startIcon={<AddIcon />} disabled={savingQuestions} onClick={() => setQuestions((current) => [...current, { prompt: '', isRequired: true }])}>Add question</Button>
-            <Button variant="contained" onClick={() => void saveQuestions()} disabled={savingQuestions}>{savingQuestions ? 'Saving…' : 'Save questions'}</Button>
+            <Button variant="outlined" startIcon={<AddIcon />} disabled={savingQuestions || generatingDraft} onClick={() => setQuestions((current) => [...current, { prompt: '', isRequired: true }])}>Add question</Button>
+            <Button variant="contained" onClick={() => void saveQuestions()} disabled={savingQuestions || generatingDraft}>{savingQuestions ? 'Saving…' : 'Save questions'}</Button>
           </div> : null}
         </Surface>
-      </Section>
+      </Section> : null}
     </HrShell>
   );
 }

@@ -8,7 +8,12 @@ import type {
   ApplicantDetail,
   ApplicantListResponse,
   ApplicationListQuery,
+  ApplicationStatusUpdateRequest,
+  ApplicationStatusUpdateResponse,
+  StatusHistoryResponse,
 } from './applicantReviewTypes';
+
+export const APPLICANT_STATUS_CHANGED_EVENT = 'minita:applicant-status-changed';
 
 export interface ApplicantApiOptions {
   /** Used only by the explicit mock service; real authorization comes from the session cookie. */
@@ -92,6 +97,29 @@ export const applicantReviewApi = {
       return (await getMockApplicantsApi()).get(applicationId, options.mockUser ?? null);
     }
     return apiRequest<ApplicantDetail>(`/applications/${encodeURIComponent(applicationId)}`, {
+      signal: options.signal,
+    });
+  },
+
+  async updateStatus(
+    applicationId: string,
+    input: ApplicationStatusUpdateRequest,
+    csrfToken: string,
+    options: ApplicantApiOptions = {},
+  ): Promise<ApplicationStatusUpdateResponse> {
+    if (API_MODE === 'mock') {
+      return (await getMockApplicantsApi()).updateStatus(applicationId, input, options.mockUser ?? null);
+    }
+    return apiRequest<ApplicationStatusUpdateResponse>(`/applications/${encodeURIComponent(applicationId)}/status`, {
+      method: 'PATCH', body: input, csrfToken, signal: options.signal,
+    });
+  },
+
+  async getStatusHistory(applicationId: string, options: ApplicantApiOptions = {}): Promise<StatusHistoryResponse> {
+    if (API_MODE === 'mock') {
+      return (await getMockApplicantsApi()).getStatusHistory(applicationId, options.mockUser ?? null);
+    }
+    return apiRequest<StatusHistoryResponse>(`/applications/${encodeURIComponent(applicationId)}/status-history`, {
       signal: options.signal,
     });
   },

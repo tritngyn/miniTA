@@ -30,6 +30,9 @@ services:
       SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      AI_RUBRIC_URL: ${AI_RUBRIC_URL:-}
+      AI_RUBRIC_MODEL: ${AI_RUBRIC_MODEL:-}
+      AI_RUBRIC_API_KEY: ${AI_RUBRIC_API_KEY:-}
       TRACKING_PAGE_URL: ${TRACKING_PAGE_URL:-http://localhost:8000/api/public/tracking}
     ports:
       - "${API_PORT:-8000}:8000"
@@ -49,6 +52,22 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  matching:
+    profiles: ["workers"]
+    build:
+      context: ./source/backend
+      dockerfile: Dockerfile
+    command: ["python", "-m", "app.applications.matching_worker", "--watch"]
+    environment:
+      CV_STORAGE_DIR: /var/lib/minita/cvs
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-minita}:${POSTGRES_PASSWORD:-minita}@db:5432/${POSTGRES_DB:-minita}
+    volumes:
+      - cvdata:/var/lib/minita/cvs:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
 
   mailpit:
     image: axllent/mailpit:v1.27.8

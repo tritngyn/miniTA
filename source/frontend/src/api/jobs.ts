@@ -1,6 +1,7 @@
 import { API_MODE } from './config';
-import { apiRequest } from './client';
+import { ApiError, apiRequest } from './client';
 import type {
+  AiRubricCriterion,
   AssignedManagerResponse,
   JobAssignmentsRequest,
   JobAssignmentHistoryEntry,
@@ -32,6 +33,11 @@ export const jobsApi = {
     return apiRequest<JobPublishResponse>(`/jobs/${encodeURIComponent(jobId)}/publish`, { method: 'POST', csrfToken });
   },
 
+  async close(jobId: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).close(jobId);
+    throw new ApiError(503, { code: 'JOB_CLOSE_UNAVAILABLE', message: 'Closing jobs is waiting for the backend API.' });
+  },
+
   async getPublicJob(slug: string): Promise<PublicJobResponse> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).getPublicJob(slug);
     return apiRequest<PublicJobResponse>(`/public/jobs/${encodeURIComponent(slug)}`);
@@ -45,6 +51,12 @@ export const jobsApi = {
   async update(jobId: string, input: JobUpdateRequest, csrfToken: string): Promise<JobResponse> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).update(jobId, input);
     return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}`, { method: 'PATCH', body: input, csrfToken });
+  },
+
+  generateRubricDraft(jobId: string, csrfToken: string, signal: AbortSignal) {
+    return apiRequest<{ status: 'Draft'; criteria: AiRubricCriterion[] }>(`/jobs/${encodeURIComponent(jobId)}/rubric/ai-draft`, {
+      method: 'POST', csrfToken, signal,
+    });
   },
 
   async updateRubric(jobId: string, input: RubricUpdateRequest, csrfToken: string): Promise<JobResponse> {

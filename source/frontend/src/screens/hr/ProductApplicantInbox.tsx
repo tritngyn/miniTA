@@ -11,7 +11,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined';
 import { API_MODE } from '../../api/config';
-import { applicantReviewApi } from '../../api/applicantReviewApi';
+import { APPLICANT_STATUS_CHANGED_EVENT, applicantReviewApi } from '../../api/applicantReviewApi';
 import { jobsApi } from '../../api/jobs';
 import { ApiError } from '../../api/client';
 import type { ApplicationListQuery, ApplicationSort, ApplicationStatus, ApplicantListResponse } from '../../api/applicantReviewTypes';
@@ -24,7 +24,6 @@ import { HrShell } from '../../components/AppShell';
 import { PageHeader } from '../../components/PageHeader';
 import { StatusBadge } from '../../components/StatusBadge';
 import { tokens } from '../../theme';
-import { jobs as prototypeJobs } from '../../data/fixtures';
 import { formatShortDate } from '../../data/store';
 
 const STATUS_OPTIONS: ApplicationStatus[] = ['Applied', 'Under Review', 'Shortlisted', 'Hired', 'Rejected'];
@@ -61,9 +60,11 @@ export function ProductApplicantInbox() {
       if (document.visibilityState === 'visible') refreshWhenVisible();
     };
     window.addEventListener('focus', refreshWhenVisible);
+    window.addEventListener(APPLICANT_STATUS_CHANGED_EVENT, refreshWhenVisible);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('focus', refreshWhenVisible);
+      window.removeEventListener(APPLICANT_STATUS_CHANGED_EVENT, refreshWhenVisible);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
@@ -92,7 +93,7 @@ export function ProductApplicantInbox() {
     jobsApi.list().then((result) => {
       if (!active) return;
       const options = API_MODE === 'mock' && user?.role === 'HiringManager'
-        ? result.filter((job) => prototypeJobs.find((fixture) => fixture.id === job.id)?.hiringManagers.includes(user.name))
+        ? result.filter((job) => job.assignedManagers.some((manager) => manager.id === user.id))
         : result;
       setJobs(options);
       setJobsError(null);

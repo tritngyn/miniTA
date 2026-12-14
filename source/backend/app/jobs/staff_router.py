@@ -8,8 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth.dependencies import AuthContext, get_auth_context, require_recruiter
+from app.config import get_settings
 from app.db import get_db
 from app.errors import AppError
+from app.jobs.ai_rubric import generate_rubric_draft
 from app.jobs.models import (
     Job,
     JobAssignment,
@@ -20,6 +22,7 @@ from app.jobs.models import (
     StaffUser,
 )
 from app.jobs.staff_schemas import (
+    AiRubricDraftOut,
     AssignedManagerOut,
     AssignmentActorOut,
     JobAssignmentChangeOut,
@@ -62,7 +65,7 @@ def _load_job_or_404(db: Session, job_id: str, *, lock: bool = False) -> Job:
         .where(Job.id == job_id)
     )
     if lock:
-        stmt = stmt.with_for_update(of=Job)
+        stmt = stmt.with_for_update(of=Job).execution_options(populate_existing=True)
     job = db.scalar(stmt)
     if job is None:
         raise AppError(
@@ -115,6 +118,7 @@ def _serialize_job(db: Session, job: Job) -> JobDetailOut:
                     criterion_type=c.criterion_type,
                     weight=f"{Decimal(c.weight):.2f}",
                     min_months=c.min_months,
+                    aliases=c.aliases,
                     display_order=c.display_order,
                 )
                 for c in job.rubric.criteria
@@ -254,7 +258,7 @@ def update_draft_job(
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
     """Update fields or screening prompts of a Draft job."""
-    job = _load_job_or_404(db, job_id)
+    job = _load_job_or_404(db, job_id, lock=True)
     _require_draft_job(job)
 
     if payload.title is not None:
@@ -373,6 +377,33 @@ def list_assignment_history(
     ]
 
 
+def _load_ai_job_description(
+    job_id: str,
+    _: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> str:
+    job = _load_job_or_404(db, job_id)
+    _require_draft_job(job)
+    description = job.description.strip()
+    db.rollback()
+
+    if not description or len(description) > 15_000:
+        raise AppError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "AI_JOB_DESCRIPTION_INVALID",
+            "The saved job description must contain 1 to 15,000 characters. Edit it in the job details.",
+        )
+    return description
+
+
+@router.post("/{job_id}/rubric/ai-draft", response_model=AiRubricDraftOut)
+async def preview_ai_rubric(
+    description: str = Depends(_load_ai_job_description),
+) -> AiRubricDraftOut:
+    """Generate a preview from the saved JD. Saving and approval use separate endpoints."""
+    return await generate_rubric_draft(description, get_settings())
+
+
 @router.put("/{job_id}/rubric", response_model=JobDetailOut, status_code=status.HTTP_200_OK)
 def update_rubric(
     job_id: str,
@@ -381,7 +412,7 @@ def update_rubric(
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
     """Update rubric criteria on a Draft job; resets Approved rubric back to Draft."""
-    job = _load_job_or_404(db, job_id)
+    job = _load_job_or_404(db, job_id, lock=True)
     _require_draft_job(job)
 
     rubric = job.rubric
@@ -398,15 +429,21 @@ def update_rubric(
     rubric.status = "Draft"
     rubric.approved_by_id = None
     rubric.approved_at = None
+    previous_aliases = {(c.id, c.name, c.criterion_type): c.aliases for c in rubric.criteria}
     rubric.criteria.clear()
     db.flush()
 
     for idx, item in enumerate(payload.criteria, start=1):
+        name = item.name.strip()
+        aliases = item.aliases if "aliases" in item.model_fields_set else previous_aliases.get(
+            (item.id, name, item.criterion_type), []
+        )
         rubric.criteria.append(
             RubricCriterion(
                 id=item.id or f"crit_{uuid.uuid4().hex[:12]}",
                 rubric_id=rubric.id,
-                name=item.name.strip(),
+                name=name,
+                aliases=aliases,
                 criterion_type=item.criterion_type,
                 weight=item.weight.quantize(Decimal("0.01")),
                 min_months=item.min_months,
@@ -429,7 +466,7 @@ def approve_rubric(
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
     """Approve a Draft job's rubric when criteria weights sum to exactly 100.00."""
-    job = _load_job_or_404(db, job_id)
+    job = _load_job_or_404(db, job_id, lock=True)
     _require_draft_job(job)
 
     rubric = job.rubric
@@ -478,7 +515,7 @@ def publish_job(
     db: Session = Depends(get_db),
 ) -> JobPublishOut:
     """Publish a Draft job after verifying title, JD, and an Approved 100.00 rubric."""
-    job = _load_job_or_404(db, job_id)
+    job = _load_job_or_404(db, job_id, lock=True)
     _require_draft_job(job)
 
     rubric = job.rubric
@@ -517,3 +554,23 @@ def publish_job(
         public_url=f"/jobs/{job.slug}",
         published_at=now,
     )
+
+
+@router.post("/{job_id}/close", response_model=JobDetailOut)
+def close_job(
+    job_id: str,
+    _: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> JobDetailOut:
+    """Close a published job while preserving its public link and applications."""
+    job = _load_job_or_404(db, job_id, lock=True)
+    if job.status == "Closed":
+        raise AppError(409, "JOB_ALREADY_CLOSED", "This job is already closed.")
+    if job.status != "Published":
+        raise AppError(409, "JOB_NOT_CLOSABLE", "Only published jobs can be closed.")
+
+    job.status = "Closed"
+    job.closed_at = job.updated_at = datetime.now(timezone.utc)
+    result = _serialize_job(db, job)
+    db.commit()
+    return result
