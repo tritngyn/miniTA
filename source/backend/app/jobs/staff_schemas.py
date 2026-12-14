@@ -1,8 +1,8 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 
 class ScreeningQuestionIn(BaseModel):
@@ -78,6 +78,22 @@ class RubricUpdateIn(BaseModel):
     """Payload for replacing criteria on a Draft job's rubric."""
 
     criteria: list[RubricCriterionIn] = Field(min_length=1)
+
+
+class AiRubricDraftIn(BaseModel):
+    job_description: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=15_000)
+    ] = Field(alias="jobDescription")
+
+
+class AiRubricCriterion(RubricCriterionIn):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    id: None = Field(default=None, exclude=True)
+
+
+class AiRubricDraftOut(BaseModel):
+    status: Literal["Draft"] = "Draft"
+    criteria: list[AiRubricCriterion] = Field(min_length=1, max_length=30)
 
 
 class JobCreateIn(BaseModel):

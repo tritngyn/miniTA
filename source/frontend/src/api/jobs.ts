@@ -1,6 +1,7 @@
 import { API_MODE } from './config';
 import { apiRequest } from './client';
 import type {
+  AiRubricCriterion,
   AssignedManagerResponse,
   JobAssignmentsRequest,
   JobAssignmentHistoryEntry,
@@ -45,6 +46,12 @@ export const jobsApi = {
   async update(jobId: string, input: JobUpdateRequest, csrfToken: string): Promise<JobResponse> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).update(jobId, input);
     return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}`, { method: 'PATCH', body: input, csrfToken });
+  },
+
+  generateRubricDraft(jobId: string, jobDescription: string, csrfToken: string, signal: AbortSignal) {
+    return apiRequest<{ status: 'Draft'; criteria: AiRubricCriterion[] }>(`/jobs/${encodeURIComponent(jobId)}/rubric/ai-draft`, {
+      method: 'POST', body: { jobDescription }, csrfToken, signal,
+    });
   },
 
   async updateRubric(jobId: string, input: RubricUpdateRequest, csrfToken: string): Promise<JobResponse> {

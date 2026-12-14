@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import Alert from '@mui/material/Alert';
@@ -10,8 +10,9 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import { ApiError } from '../../api/client';
+import { API_MODE } from '../../api/config';
 import { jobsApi } from '../../api/jobs';
-import type { CriterionType, JobResponse, RubricCriterionInput, ScreeningQuestionInput } from '../../api/types';
+import type { AiRubricCriterion, CriterionType, JobResponse, RubricCriterionInput, ScreeningQuestionInput } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
 import { Field } from '../../components/FormField';
@@ -47,7 +48,8 @@ const toCents = (value: string): number | null => {
 };
 const messageFor = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed. Try again.';
 
-export function ProductRubricBuilder() {
+export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[] } = {}) {
+  const navigate = useNavigate();
   const [searchParams] = useScreenSearchParams();
   const jobId = searchParams.get('job');
   const validationScenario = searchParams.get('state') === 'error';
@@ -77,8 +79,12 @@ export function ProductRubricBuilder() {
     jobsApi.get(jobId).then((result) => {
       if (!active) return;
       setJob(result);
-      setCriteria((result.rubric?.criteria ?? []).map((criterion) => ({
-        id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
+      const preview = result.status === 'Draft' ? aiDraft : undefined;
+      const source = preview ?? result.rubric?.criteria ?? [];
+      setRubricDirty(Boolean(preview));
+      setCriteria(source.map((criterion) => ({
+        id: 'id' in criterion && typeof criterion.id === 'string' ? criterion.id : undefined,
+        name: criterion.name, criterionType: criterion.criterionType,
         weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
       })));
       setQuestions(result.screeningQuestions.map((question) => ({
@@ -88,7 +94,7 @@ export function ProductRubricBuilder() {
       if (active) setError(messageFor(cause));
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [jobId]);
+  }, [jobId, aiDraft]);
 
   const totalCents = useMemo(() => criteria.reduce((sum, criterion) => sum + (toCents(criterion.weight) ?? 0), 0), [criteria]);
   const totalWeight = (totalCents / 100).toFixed(2).replace(/\.00$/, '');
@@ -133,6 +139,10 @@ export function ProductRubricBuilder() {
     setSavingRubric(true);
     try {
       const updated = await jobsApi.updateRubric(job.id, { criteria: body }, csrfToken);
+      if (aiDraft) {
+        navigate(`/jobs/${encodeURIComponent(job.id)}/rubric`, { replace: true });
+        return;
+      }
       setJob(updated);
       setCriteria((updated.rubric?.criteria ?? []).map((criterion) => ({
         id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
@@ -188,7 +198,14 @@ export function ProductRubricBuilder() {
 
   return (
     <HrShell breadcrumb={<span><RouterLink to="/jobs">Job postings</RouterLink> / <RouterLink to={`/jobs/${encodeURIComponent(job.id)}`}>{job.title}</RouterLink> / Rubric</span>}>
-      <PageHeader title="Manual rubric builder" description="Define job-specific evaluation criteria, weights and candidate screening questions." actions={<Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>Back to job</Button>} />
+      <PageHeader title={aiDraft ? 'Review AI rubric draft' : 'Manual rubric builder'}
+        description={aiDraft ? 'Review and edit the suggested criteria before saving them to the job.' : 'Define job-specific evaluation criteria, weights and candidate screening questions.'}
+        actions={<Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>Back to job</Button>} />
+      {API_MODE === 'real' && !readOnly && !aiDraft ? (
+        <Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}/rubric/ai`} variant="outlined" sx={{ mb: 2 }}>
+          Draft with AI assistant
+        </Button>
+      ) : null}
       <div style={{ marginBottom: 20, display: 'flex', gap: 12, alignItems: 'center' }}><JobStatusBadge status={job.status} /><span style={{ color: tokens.textSecondary, fontSize: 14 }}>{job.rubric?.status ?? 'No rubric saved'}</span></div>
       {error ? <div style={{ marginBottom: 16 }}><Callout variant="error" role="alert" title="Could not save changes">{error}</Callout></div> : null}
       {notice ? <div style={{ marginBottom: 16 }}><Callout variant="success" role="status">{notice}</Callout></div> : null}

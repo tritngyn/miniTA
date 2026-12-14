@@ -63,6 +63,13 @@ export interface RubricCriterionResponse {
   displayOrder: number;
 }
 
+export type AiRubricCriterion = Omit<RubricCriterionResponse, 'id'>;
+
+export interface AiRubricPreview {
+  jobId: string;
+  criteria: AiRubricCriterion[];
+}
+
 export interface RubricResponse {
   id: string;
   status: string;
