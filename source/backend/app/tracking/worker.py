@@ -101,8 +101,25 @@ def process_initial_email(
         if row is None:
             return None
         work, application = row
-        raw_token = generate_token()
+
+        # Candidate recovery locks the same application before rotating tokens.
+        db.get(Application, application.id, with_for_update=True)
+
         now = datetime.now(timezone.utc)
+        previous_token = db.scalar(
+            select(ApplicationTrackingToken).where(
+                ApplicationTrackingToken.application_id == application.id,
+                ApplicationTrackingToken.revoked_at.is_(None),
+            )
+        )
+        previous_digest = None
+        if previous_token is not None:
+            previous_digest = previous_token.token_hash
+            previous_token.revoked_at = now
+            db.flush()
+
+        raw_token = generate_token()
+        digest = hash_token(raw_token)
         digest = hash_token(raw_token)
         token = ApplicationTrackingToken(
             token_hash=digest,
@@ -129,9 +146,25 @@ def process_initial_email(
 
     with db.begin():
         work = db.get(ApplicationWorkItem, work_key, with_for_update=True)
+        if work is None:
+            return recipient.reference_code, delivery_status
+
         work.status = delivery_status
         if delivery_status == "Failed":
-            db.delete(db.get(ApplicationTrackingToken, digest))
+            db.get(Application, work.application_id, with_for_update=True)
+            replacement = db.get(ApplicationTrackingToken, digest)
+
+            if replacement is not None and replacement.revoked_at is None:
+                db.delete(replacement)
+                db.flush()
+
+                if previous_digest is not None:
+                    previous_token = db.get(
+                        ApplicationTrackingToken, previous_digest
+                    )
+                    if previous_token is not None:
+                        previous_token.revoked_at = None
+
     return recipient.reference_code, delivery_status
 
 

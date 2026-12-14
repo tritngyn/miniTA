@@ -313,3 +313,151 @@ def test_recovery_smtp_failure_preserves_link_and_allows_retry(
 
     old_link = client.post(TRACKING_VIEW_URL, json={"token": old_token})
     assert old_link.status_code == 404
+
+def test_recruiter_can_retry_failed_tracking_email(
+    client, monkeypatch, queued_application
+):
+    reference = queued_application
+    delivery_url = f"/api/applications/{reference}/email-delivery"
+    resend_url = f"{delivery_url}/resend"
+
+    def fail_smtp(_, recipient, token):
+        raise ConnectionRefusedError("test: SMTP unavailable")
+
+    monkeypatch.setattr(worker, "send_tracking_email", fail_smtp)
+    assert process(reference) == (reference, "Failed")
+
+    assert client.post(resend_url).status_code == 401
+
+    login = client.post(
+        "/api/auth/login",
+        json={
+            "email": "recruiter@minita.local",
+            "password": "Password123!",
+        },
+    )
+    assert login.status_code == 200, login.text
+    headers = {"X-CSRF-Token": login.json()["csrfToken"]}
+
+    assert client.post(resend_url).status_code == 403
+
+    queued = client.post(resend_url, headers=headers)
+    assert queued.status_code == 202, queued.text
+    assert queued.json() == {"emailDeliveryStatus": "Queued"}
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Queued"}
+
+    duplicate = client.post(resend_url, headers=headers)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["code"] == "EMAIL_RESEND_NOT_ALLOWED"
+
+    sent = []
+
+    def capture_email(_, recipient, token):
+        assert recipient.email == f"tracking-{reference}@example.com"
+        sent.append(token)
+
+    monkeypatch.setattr(worker, "send_tracking_email", capture_email)
+    assert process(reference) == (reference, "Sent")
+    assert process(reference) is None
+    assert len(sent) == 1
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Sent"}
+
+    tracking = client.post(
+        "/api/public/tracking/view",
+        json={"token": sent[0]},
+    )
+    assert tracking.status_code == 200, tracking.text
+    assert tracking.json()["referenceCode"] == reference
+    assert tracking.json()["officialStatus"] == "Applied"
+
+@pytest.mark.parametrize("smtp_fails_first", [False, True])
+def test_recruiter_resend_replaces_existing_recovery_link(
+    client, monkeypatch, queued_application, smtp_fails_first
+):
+    reference = queued_application
+    email = f"tracking-{reference}@example.com"
+    resend_url = f"/api/applications/{reference}/email-delivery/resend"
+    challenges = []
+    recovery_tokens = []
+    resend_tokens = []
+
+    def fail_smtp(_, recipient, token):
+        raise ConnectionRefusedError("test: initial SMTP failure")
+
+    monkeypatch.setattr(worker, "send_tracking_email", fail_smtp)
+    assert process(reference) == (reference, "Failed")
+
+    monkeypatch.setattr(
+        router,
+        "send_recovery_challenge_email",
+        lambda _, recipient, challenge: challenges.append(challenge),
+    )
+    requested = client.post(
+        RECOVERY_REQUEST_URL,
+        json={"referenceCode": reference, "email": email},
+    )
+    assert requested.status_code == 202, requested.text
+    assert len(challenges) == 1
+
+    monkeypatch.setattr(
+        router,
+        "send_tracking_email",
+        lambda _, recipient, token: recovery_tokens.append(token),
+    )
+    verified = client.post(
+        RECOVERY_VERIFY_URL, json={"challenge": challenges[0]}
+    )
+    assert verified.status_code == 200, verified.text
+    assert len(recovery_tokens) == 1
+    recovery_token = recovery_tokens[0]
+
+    before = client.post(TRACKING_VIEW_URL, json={"token": recovery_token})
+    assert before.status_code == 200, before.text
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "recruiter@minita.local", "password": "Password123!"},
+    )
+    assert login.status_code == 200, login.text
+    queued = client.post(
+        resend_url, headers={"X-CSRF-Token": login.json()["csrfToken"]}
+    )
+    assert queued.status_code == 202, queued.text
+
+    if smtp_fails_first:
+        monkeypatch.setattr(worker, "send_tracking_email", fail_smtp)
+        assert process(reference) == (reference, "Failed")
+
+        delivery = client.get(f"/api/applications/{reference}/email-delivery")
+        assert delivery.status_code == 200, delivery.text
+        assert delivery.json() == {"emailDeliveryStatus": "Failed"}
+
+        still_valid = client.post(
+            TRACKING_VIEW_URL, json={"token": recovery_token}
+        )
+        assert still_valid.status_code == 200, still_valid.text
+        assert still_valid.json()["referenceCode"] == reference
+        assert still_valid.json()["officialStatus"] == "Applied"
+
+        retry = client.post(
+            resend_url, headers={"X-CSRF-Token": login.json()["csrfToken"]}
+        )
+        assert retry.status_code == 202, retry.text
+        assert retry.json() == {"emailDeliveryStatus": "Queued"}
+
+    monkeypatch.setattr(
+        worker,
+        "send_tracking_email",
+        lambda _, recipient, token: resend_tokens.append(token),
+    )
+    assert process(reference) == (reference, "Sent")
+    assert len(resend_tokens) == 1
+
+    old_link = client.post(TRACKING_VIEW_URL, json={"token": recovery_token})
+    assert old_link.status_code == 404
+    assert old_link.json()["code"] == "INVALID_TRACKING_LINK"
+
+    new_link = client.post(TRACKING_VIEW_URL, json={"token": resend_tokens[0]})
+    assert new_link.status_code == 200, new_link.text
+    assert new_link.json()["referenceCode"] == reference
+    assert new_link.json()["officialStatus"] == "Applied"

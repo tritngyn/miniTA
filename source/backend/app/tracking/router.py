@@ -269,6 +269,38 @@ def get_email_delivery(
         raise AppError(404, "APPLICATION_NOT_FOUND", "Application email work was not found.")
     return EmailDeliveryOut(emailDeliveryStatus=work.status)
 
+@router.post(
+    "/api/applications/{application_id}/email-delivery/resend",
+    response_model=EmailDeliveryOut,
+    status_code=202,
+)
+def resend_tracking_email(
+    application_id: str,
+    _: Annotated[AuthContext, Depends(require_recruiter)],
+    db: Annotated[Session, Depends(get_db)],
+) -> EmailDeliveryOut:
+    work = db.get(
+        ApplicationWorkItem,
+        (application_id, "Email"),
+        with_for_update=True,
+    )
+    if work is None:
+        raise AppError(
+            404,
+            "APPLICATION_NOT_FOUND",
+            "Application email work was not found.",
+        )
+
+    if work.status != "Failed":
+        raise AppError(
+            409,
+            "EMAIL_RESEND_NOT_ALLOWED",
+            "Only failed tracking emails can be queued again.",
+        )
+
+    work.status = "Queued"
+    db.commit()
+    return EmailDeliveryOut(emailDeliveryStatus="Queued")
 
 @router.get("/api/public/tracking", response_class=HTMLResponse, include_in_schema=False)
 def tracking_page() -> HTMLResponse:
