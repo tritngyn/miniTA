@@ -1332,6 +1332,28 @@ try {
     await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
   });
 
+  await check('applicant inbox: Matching score orders completed scores and unscored states across pages', async () => {
+    await productLogin();
+    await spaGo('/applicants');
+    await page.getByText('Showing 8 of 8 applications').waitFor();
+    await selectMuiOption(page, 'Rows per page', '5');
+    await selectMuiOption(page, 'Sort by', 'match_score', 'Matching score');
+    const table = page.getByRole('table', { name: 'Applicant inbox results' });
+    await table.getByRole('row').nth(1).getByText('Casey Demo', { exact: true }).waitFor();
+    const names = ['Casey Demo', 'Robin Sample', 'Taylor Example', 'Morgan Sample', 'Riley Mock'];
+    const labels = await table.getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('aria-label')));
+    assert(labels.join('|') === names.map((name) => `Open applicant ${name}`).join('|'), 'expected completed scores descending, then unscored rows');
+    for (const [name, state, score] of [['Taylor Example', 'Completed', '0%'], ['Morgan Sample', 'Pending', 'N/A'], ['Riley Mock', 'Failed', 'N/A']]) {
+      const row = table.getByRole('row').filter({ hasText: name });
+      await row.getByText(state, { exact: true }).waitFor();
+      await row.getByText(score, { exact: true }).waitFor();
+    }
+    await page.getByRole('button', { name: 'Next page' }).click();
+    await page.getByText('Page 2 of 2').waitFor();
+    const nextLabels = await table.getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('aria-label')));
+    assert(nextLabels.join('|') === 'Open applicant Jamie Fiction|Open applicant Avery Placeholder|Open applicant Quinn Example', 'expected remaining unscored rows on page two');
+  });
+
   await check('applicant inbox: empty filtered result, API failure and retry states render', async () => {
     await productLogin();
     await page.evaluate(() => { window.__MINITA_APPLICANT_MOCK_FAILURES__ = { list: { status: 503, body: { code: 'SERVICE_UNAVAILABLE', message: 'Synthetic list failure.' } } }; });
@@ -1360,15 +1382,30 @@ try {
 
   await check('applicant detail: exact IDs, answers, Closed-job access, matching states and no out-of-scope actions', async () => {
     await productLogin();
+    const matching = page.getByRole('region', { name: 'Matching result' });
     await spaGo('/applicants/APP-DEMO-001');
     await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
-    await page.getByText('0%', { exact: true }).waitFor();
+    await matching.getByText('0%', { exact: true }).waitFor();
+    await matching.getByText('Completed', { exact: true }).waitFor();
     await page.getByText('Synthetic answer about frontend experience.').first().waitFor();
     assert(await page.getByRole('link', { name: /notes|scorecard|status/i }).count() === 0, 'product detail exposes unfinished mutation/navigation');
+    await spaGo('/applicants/APP-DEMO-003');
+    await matching.getByText('78%', { exact: true }).waitFor();
+    const criteria = matching.getByRole('list', { name: 'Criterion evidence' }).getByRole('listitem');
+    await criteria.nth(0).getByRole('heading', { name: 'Example relevant experience' }).waitFor();
+    await criteria.nth(0).getByText('Experience · Weight 25% · Matched').waitFor();
+    await criteria.nth(0).getByText('Synthetic evidence from this mock applicant fixture.').waitFor();
+    await criteria.nth(1).getByRole('heading', { name: 'Example preferred skill' }).waitFor();
+    await criteria.nth(1).getByText('Preferred skill · Weight 15% · Missing').waitFor();
+    await criteria.nth(1).getByText('No evidence found.').waitFor();
     await spaGo('/applicants/APP-DEMO-002');
-    await page.getByText('Matching is pending').waitFor();
+    await matching.getByText('Matching is pending').waitFor();
+    await matching.getByText('Matching score: N/A').waitFor();
+    assert(await criteria.count() === 0, 'Pending should not show criterion evidence');
     await spaGo('/applicants/APP-DEMO-004');
-    await page.getByText('Matching unavailable').waitFor();
+    await matching.getByText('Matching failed').waitFor();
+    await matching.getByText('Matching score: N/A').waitFor();
+    assert(await criteria.count() === 0, 'Failed should not show criterion evidence');
     await spaGo('/applicants/APP-DEMO-005');
     await page.getByText('Job: Closed', { exact: true }).waitFor();
     await spaGo('/applicants/does-not-exist');
@@ -1495,7 +1532,10 @@ try {
     assert(requestUrl.searchParams.get('q') === 'Alex Contract' && requestUrl.searchParams.get('jobId') === 'JOB-FE' && requestUrl.searchParams.get('status') === 'Shortlisted' && requestUrl.searchParams.get('sort') === 'oldest' && requestUrl.searchParams.get('page') === '2' && requestUrl.searchParams.get('pageSize') === '1', 'list query serialization did not preserve all selected filters');
     assert(!requestUrl.searchParams.has('role') && !requestUrl.searchParams.has('userId'), 'client must not send a role or user ID as authorization');
     assert(lastListRequest.headers.cookie?.includes('minita_session=synthetic-session-cookie'), 'real list request must carry the server session cookie');
-    await realPage.getByRole('button', { name: 'Previous page' }).click();
+    await selectMuiOption(realPage, 'Sort by', 'match_score', 'Matching score');
+    await realPage.getByText('Page 1 of 2').waitFor();
+    const matchingQuery = new URL(captured.list.at(-1).url).searchParams;
+    assert(matchingQuery.get('sort') === 'match_score' && matchingQuery.get('page') === '1' && matchingQuery.get('pageSize') === '1' && matchingQuery.get('q') === 'Alex Contract' && matchingQuery.get('jobId') === 'JOB-FE' && matchingQuery.get('status') === 'Shortlisted', 'matching sort must reach the API, reset the page, and preserve filters');
     await realPage.getByRole('link', { name: 'Open applicant Alex Contract' }).click();
     await realPage.waitForURL('**/applicants/APP-REAL-1');
     await realPage.getByRole('heading', { name: 'Alex Contract' }).waitFor();
@@ -1532,7 +1572,7 @@ try {
     assert(await realPage.locator('iframe[title="CV preview for Jordan Protected"]').count() === 0, 'a denied CV response must not render protected PDF bytes');
     await realPage.goto(`${realBaseUrl}/applicants/APP-CV-MISSING`, { waitUntil: 'networkidle' });
     await realPage.getByRole('heading', { name: 'Robin Missing' }).waitFor();
-    await realPage.getByText('Matching unavailable').waitFor();
+    await realPage.getByText('Matching failed').waitFor();
     await realPage.getByRole('button', { name: 'View CV' }).click();
     await realPage.getByText('Synthetic CV file missing.').waitFor();
     assert(await realPage.locator('iframe[title="CV preview for Robin Missing"]').count() === 0, 'a missing CV must not render a PDF preview');

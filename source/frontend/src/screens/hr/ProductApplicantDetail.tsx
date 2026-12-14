@@ -7,6 +7,7 @@ import { API_MODE } from '../../api/config';
 import { ApiError } from '../../api/client';
 import { applicantReviewApi } from '../../api/applicantReviewApi';
 import type { ApplicantDetail as ApplicantDetailResponse } from '../../api/applicantReviewTypes';
+import type { CriterionType } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
 import { HrShell } from '../../components/AppShell';
@@ -15,6 +16,12 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Surface } from '../../components/Surface';
 import { tokens } from '../../theme';
 import { formatDate } from '../../data/store';
+
+const CRITERION_TYPE_LABELS: Record<CriterionType, string> = {
+  required_skill: 'Required skill',
+  preferred_skill: 'Preferred skill',
+  experience: 'Experience',
+};
 
 function errorTitle(error: unknown) {
   if (error instanceof ApiError && error.status === 401) return 'Your session has expired';
@@ -25,21 +32,38 @@ function errorTitle(error: unknown) {
 
 function MatchingResult({ applicant }: { applicant: ApplicantDetailResponse }) {
   if (applicant.matchState === 'Pending') {
-    return <Callout variant="info" role="status" title="Matching is pending">No completed matching score is available yet.</Callout>;
+    return <Callout variant="info" role="status" title="Matching is pending">Matching score: N/A</Callout>;
   }
   if (applicant.matchState === 'Failed') {
-    return <Callout variant="warning" role="status" title="Matching unavailable">N/A</Callout>;
+    return <Callout variant="warning" role="status" title="Matching failed">Matching score: N/A</Callout>;
   }
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-        <strong className="tabular" style={{ fontSize: 32 }}>{applicant.matchScore === null ? 'Unavailable' : `${applicant.matchScore}%`}</strong>
-        <span style={{ color: tokens.textSecondary }}>matching score</span>
+        <strong className="tabular" style={{ fontSize: 32 }}>{applicant.matchScore === null ? 'N/A' : `${applicant.matchScore}%`}</strong>
+        <span style={{ color: tokens.textSecondary }}>Completed</span>
       </div>
       {applicant.evidence.length === 0 ? (
         <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>No criterion evidence was returned.</p>
-      ) : null}
-      <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>Matching supports human review. The application status is decided separately.</p>
+      ) : (
+        <ol aria-label="Criterion evidence" style={{ margin: '12px 0 0', padding: 0, listStyle: 'none' }} role="list">
+          {applicant.evidence.map((criterion) => (
+            <li key={criterion.criterionId} style={{ padding: '12px 0', borderTop: `1px solid ${tokens.border}`, overflowWrap: 'anywhere' }}>
+              <h3 style={{ margin: 0, fontSize: 14 }}>{criterion.criterionLabel}</h3>
+              <p style={{ margin: '4px 0 0', color: tokens.textSecondary, fontSize: 13 }}>
+                {CRITERION_TYPE_LABELS[criterion.criterionType]} · Weight {criterion.weightPercent}% · <strong>{criterion.outcome}</strong>
+              </p>
+              {criterion.evidenceNotFound || !criterion.evidenceExcerpt ? (
+                <p style={{ margin: '8px 0 0', color: tokens.textMuted }}>No evidence found.</p>
+              ) : (
+                <blockquote style={{ margin: '8px 0 0', paddingInlineStart: 12, borderInlineStart: `2px solid ${tokens.border}`, whiteSpace: 'pre-wrap' }}>
+                  {criterion.evidenceExcerpt}
+                </blockquote>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
     </>
   );
 }
