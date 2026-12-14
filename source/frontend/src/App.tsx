@@ -95,7 +95,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-19':
       return productMode ? <ProductApplicantDetail key={applicationId} review="scorecard" /> : <Scorecard />;
     case 'SCR-20':
-      return productMode && API_MODE === 'real' ? <Navigate to=".." relative="path" replace /> : <StatusUpdate />;
+      return productMode ? <ProductApplicantDetail editStatus /> : <StatusUpdate />;
     case 'SCR-21':
       return <Dashboard />;
     case 'SCR-22':

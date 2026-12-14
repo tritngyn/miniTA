@@ -64,15 +64,6 @@ export interface MatchingEvidence {
   evidenceNotFound: boolean;
 }
 
-export interface StatusHistoryItem {
-  id: string;
-  fromStatus: ApplicationStatus;
-  toStatus: ApplicationStatus;
-  changedBy: string;
-  changedByName: string;
-  changedAt: string;
-}
-
 export interface ApplicantDetail extends ApplicantSummary {
   phone: string;
   jobStatus: JobStatus;
@@ -82,4 +73,28 @@ export interface ApplicantDetail extends ApplicantSummary {
   calculatedAt: string | null;
   evidence: MatchingEvidence[];
   permissions: ApplicantPermissions;
+}
+
+export interface ApplicationStatusUpdateRequest {
+  expectedStatus: ApplicationStatus;
+  status: ApplicationStatus;
+  confirmed: true;
+}
+
+export interface ApplicationStatusUpdateResponse {
+  id: string;
+  status: ApplicationStatus;
+}
+
+export interface StatusHistoryItem {
+  id: string;
+  fromStatus: ApplicationStatus;
+  toStatus: ApplicationStatus;
+  changedBy: string;
+  changedByName: string;
+  changedAt: string;
+}
+
+export interface StatusHistoryResponse {
+  items: StatusHistoryItem[];
 }

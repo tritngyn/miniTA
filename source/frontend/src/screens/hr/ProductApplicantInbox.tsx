@@ -11,7 +11,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined';
 import { API_MODE } from '../../api/config';
-import { applicantReviewApi } from '../../api/applicantReviewApi';
+import { APPLICANT_STATUS_CHANGED_EVENT, applicantReviewApi } from '../../api/applicantReviewApi';
 import { jobsApi } from '../../api/jobs';
 import { ApiError } from '../../api/client';
 import type { ApplicationListQuery, ApplicationSort, ApplicationStatus, ApplicantListResponse } from '../../api/applicantReviewTypes';
@@ -60,9 +60,11 @@ export function ProductApplicantInbox() {
       if (document.visibilityState === 'visible') refreshWhenVisible();
     };
     window.addEventListener('focus', refreshWhenVisible);
+    window.addEventListener(APPLICANT_STATUS_CHANGED_EVENT, refreshWhenVisible);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('focus', refreshWhenVisible);
+      window.removeEventListener(APPLICANT_STATUS_CHANGED_EVENT, refreshWhenVisible);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);

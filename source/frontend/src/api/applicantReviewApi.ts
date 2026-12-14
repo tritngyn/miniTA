@@ -8,9 +8,12 @@ import type {
   ApplicantDetail,
   ApplicantListResponse,
   ApplicationListQuery,
-  ApplicationStatus,
-  StatusHistoryItem,
+  ApplicationStatusUpdateRequest,
+  ApplicationStatusUpdateResponse,
+  StatusHistoryResponse,
 } from './applicantReviewTypes';
+
+export const APPLICANT_STATUS_CHANGED_EVENT = 'minita:applicant-status-changed';
 
 export interface ApplicantApiOptions {
   /** Used only by the explicit mock service; real authorization comes from the session cookie. */
@@ -98,15 +101,26 @@ export const applicantReviewApi = {
     });
   },
 
-  getStatusHistory(applicationId: string, signal: AbortSignal) {
-    return apiRequest<{ items: StatusHistoryItem[] }>(
-      `/applications/${encodeURIComponent(applicationId)}/status-history`, { signal },
-    );
+  async updateStatus(
+    applicationId: string,
+    input: ApplicationStatusUpdateRequest,
+    csrfToken: string,
+    options: ApplicantApiOptions = {},
+  ): Promise<ApplicationStatusUpdateResponse> {
+    if (API_MODE === 'mock') {
+      return (await getMockApplicantsApi()).updateStatus(applicationId, input, options.mockUser ?? null);
+    }
+    return apiRequest<ApplicationStatusUpdateResponse>(`/applications/${encodeURIComponent(applicationId)}/status`, {
+      method: 'PATCH', body: input, csrfToken, signal: options.signal,
+    });
   },
 
-  updateStatus(applicationId: string, expectedStatus: ApplicationStatus, status: ApplicationStatus, csrfToken: string) {
-    return apiRequest<{ id: string; status: ApplicationStatus }>(`/applications/${encodeURIComponent(applicationId)}/status`, {
-      method: 'PATCH', body: { expectedStatus, status, confirmed: true }, csrfToken,
+  async getStatusHistory(applicationId: string, options: ApplicantApiOptions = {}): Promise<StatusHistoryResponse> {
+    if (API_MODE === 'mock') {
+      return (await getMockApplicantsApi()).getStatusHistory(applicationId, options.mockUser ?? null);
+    }
+    return apiRequest<StatusHistoryResponse>(`/applications/${encodeURIComponent(applicationId)}/status-history`, {
+      signal: options.signal,
     });
   },
 
