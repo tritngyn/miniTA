@@ -378,3 +378,75 @@ def test_candidate_tracking_token_cannot_authorize_staff_api(
 
     assert response.status_code == 200
     assert response.json()["officialStatus"] == "Applied"
+
+
+def test_candidate_tracking_token_cannot_access_reviews(
+    client, monkeypatch, queued_application
+):
+    from sqlalchemy import select
+    from app.applications.models import ApplicationNote, Scorecard
+    from tests.test_pa5_backend import RATINGS
+
+    reference = queued_application
+    sent = []
+
+    monkeypatch.setattr(
+        worker,
+        "send_tracking_email",
+        lambda _, app, raw: sent.append(raw),
+    )
+
+    assert process(reference) == (reference, "Sent")
+    raw = sent[0]
+
+    response = client.post(
+        "/api/public/tracking/view",
+        json={"token": raw},
+    )
+    assert response.status_code == 200
+    assert response.json()["referenceCode"] == reference
+    assert response.json()["officialStatus"] == "Applied"
+
+    client.cookies.clear()
+    client.cookies.set("minita_session", raw)
+
+    base = f"/api/applications/{reference}"
+
+    for endpoint, payload in [
+        ("notes", {"body": "Unauthorized candidate note"}),
+        ("scorecards", {"ratings": RATINGS}),
+    ]:
+        url = f"{base}/{endpoint}"
+
+        assert client.get(url).status_code == 401
+
+        response = client.post(
+            url,
+            headers={"X-CSRF-Token": raw},
+            json=payload,
+        )
+        assert response.status_code == 401
+
+    client.cookies.clear()
+
+    with SessionLocal() as db:
+        assert db.scalar(
+            select(ApplicationNote.id).where(
+                ApplicationNote.application_id == reference
+            )
+        ) is None
+
+        assert db.scalar(
+            select(Scorecard.id).where(
+                Scorecard.application_id == reference
+            )
+        ) is None
+
+        assert db.get(Application, reference).status == "Applied"
+
+    response = client.post(
+        "/api/public/tracking/view",
+        json={"token": raw},
+    )
+    assert response.status_code == 200
+    assert response.json()["officialStatus"] == "Applied"
