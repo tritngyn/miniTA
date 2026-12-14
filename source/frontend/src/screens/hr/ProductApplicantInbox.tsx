@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,7 +11,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined';
 import { API_MODE } from '../../api/config';
-import { applicantReviewApi } from '../../api/applicantReviewApi';
+import { APPLICANT_STATUS_CHANGED_EVENT, applicantReviewApi } from '../../api/applicantReviewApi';
 import { jobsApi } from '../../api/jobs';
 import { ApiError } from '../../api/client';
 import type { ApplicationListQuery, ApplicationSort, ApplicationStatus, ApplicantListResponse } from '../../api/applicantReviewTypes';
@@ -60,9 +60,11 @@ export function ProductApplicantInbox() {
       if (document.visibilityState === 'visible') refreshWhenVisible();
     };
     window.addEventListener('focus', refreshWhenVisible);
+    window.addEventListener(APPLICANT_STATUS_CHANGED_EVENT, refreshWhenVisible);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('focus', refreshWhenVisible);
+      window.removeEventListener(APPLICANT_STATUS_CHANGED_EVENT, refreshWhenVisible);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
@@ -107,7 +109,7 @@ export function ProductApplicantInbox() {
   const setFilter = (patch: Partial<ApplicationListQuery>) => {
     setQuery((current) => ({ ...current, ...patch, page: 1 }));
   };
-  const rows = useMemo(() => response?.items ?? [], [response]);
+  const rows = response?.items ?? [];
   const clearFilters = () => setQuery((current) => ({ sort: 'newest', page: 1, pageSize: current.pageSize ?? 20 }));
 
   return (
@@ -135,10 +137,10 @@ export function ProductApplicantInbox() {
             <MenuItem value="all">All statuses</MenuItem>
             {STATUS_OPTIONS.map((status) => <MenuItem key={status} value={status}>{status}</MenuItem>)}
           </Field>
-          <Field id="product-applicant-sort" select label="Sort by" value={query.sort ?? 'newest'} onChange={(event) => setQuery((current) => ({ ...current, sort: event.target.value as ApplicationSort, page: 1 }))} helperText="Matching score is provisional.">
+          <Field id="product-applicant-sort" select label="Sort by" value={query.sort ?? 'newest'} onChange={(event) => setFilter({ sort: event.target.value as ApplicationSort })} helperText="Matching score puts completed results first.">
             <MenuItem value="newest">Newest first</MenuItem>
             <MenuItem value="oldest">Oldest first</MenuItem>
-            <MenuItem value="match_score" disabled={API_MODE === 'real'}>Matching score{API_MODE === 'real' ? ' (unavailable)' : ''}</MenuItem>
+            <MenuItem value="match_score">Matching score</MenuItem>
           </Field>
         </Box>
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useScreenSearchParams } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -27,28 +27,35 @@ export function InternalNotes() {
 
 export function NotesPanel({ notes, onAddNote, product = false }: {
   notes?: Application['notes'];
-  onAddNote?: (body: string) => void;
+  onAddNote?: (body: string) => void | Promise<void>;
   product?: boolean;
 }) {
   const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
   const [attempted, setAttempted] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const noteError = note.trim() ? undefined : 'Write the note before saving.';
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setAttempted(true);
-    if (noteError || !onAddNote) return;
+    if (noteError || !onAddNote || saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
     setSaveError(null);
     try {
-      onAddNote(note.trim());
+      await onAddNote(note.trim());
       setNote('');
       setAttempted(false);
       setSaved(true);
     } catch (error) {
       setSaved(false);
       setSaveError(error instanceof Error ? error.message : 'The note could not be saved.');
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
     }
   };
 
@@ -101,13 +108,14 @@ export function NotesPanel({ notes, onAddNote, product = false }: {
                   multiline
                   minRows={4}
                   value={note}
+                  disabled={saving}
                   onChange={(event) => setNote(event.target.value)}
                   error={attempted && Boolean(noteError)}
                   helperText={
                     attempted && noteError ? noteError : 'Decision, rationale and next step. Recruiters only.'
                   }
                 />
-                <Button type="submit" variant="contained" sx={{ marginTop: '14px' }} disabled={!note.trim()}>
+                <Button type="submit" variant="contained" sx={{ marginTop: '14px' }} disabled={saving || !note.trim()}>
                   Add note
                 </Button>
               </form>

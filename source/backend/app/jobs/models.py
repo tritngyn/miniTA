@@ -138,6 +138,7 @@ class RubricCriterion(Base):
     criterion_type: Mapped[str] = mapped_column(String(32), nullable=False)
     weight: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     min_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    aliases: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
     display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
     rubric: Mapped["Rubric"] = relationship(back_populates="criteria")

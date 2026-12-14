@@ -152,8 +152,35 @@ Backend contract v3 records the approved O-1/O-5/Q-A1/Q-A4/CL-01 decisions and i
 results.
 
 Matching-score sorting remains unavailable in real mode; the existing score-sort affordance is
-mock-only and the real scoring UI is deferred to PR-12. Notes, scorecard editing, and status mutation
-remain separate API milestones and are not linked from this product detail screen.
+mock-only and the real scoring UI is deferred to PR-12. Notes and scorecard editing are separate API milestones.
+
+PR-10 uses Applicant Review API Contract v4 at backend commit `c795b68`. Product SCR-20 at
+`/applicants/:applicationId/status` uses the transitions returned by Applicant Detail. Confirm sends
+`PATCH /api/applications/{applicationId}/status` with the expected status and the session CSRF token.
+Applicant Detail reads `GET /api/applications/{applicationId}/status-history` in the current staff
+scope. Success and HTTP 409 trigger fresh reads, and opening the inbox fetches the current list.
+
+## Recruitment Dashboard metrics (SCR-21)
+
+Recruiters use `/dashboard`. Mock mode uses PA4 TC-25 rows D1–D6 from sections 4.2.25
+and FR-32–34, with a fixed reporting instant of 2026-12-14 00:00 UTC. Real mode reads the Recruiter dashboard API. The job selector sends a jobId filter to the backend.
+
+- **Current counts** count each application ID once by job and official current status.
+  These totals include all submission dates for the selected jobs.
+- **Matching distribution** counts Completed scores in `[0,25)`, `[25,50)`, `[50,75)`,
+  and `[75,100]`. Pending and Failed/N/A are separate counts. The unfiltered TC-25 score
+  bins contain **1, 0, 2, 1** records, with one Pending and one Failed/N/A.
+- **30-day conversion** uses the selected jobs' unique submissions from
+  `[reporting instant − 30 × 24 hours, reporting instant]` in UTC. Submission reaches Applied.
+  Each later stage is reached once per application when status history records an entry into
+  that stage by the reporting instant. Divide the current stage reach by the previous stage
+  reach from the same cohort, then display the percentage to at most one decimal place.
+  A zero denominator displays N/A. D6 remains in current counts and score bins but falls
+  just outside the cohort. D1–D5 give **5 → 3 → 2 → 1** and **60%, 66.7%, 50%**.
+
+The same job filter applies to all three sections. `JOB-PUB-2` contains only D5 at 100% and
+reaches only Applied. The empty authorized dataset yields zero counts and N/A conversion.
+The browser checks cover these scenarios and retry after a mock load failure.
 
 ## Screens and scenarios
 

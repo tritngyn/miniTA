@@ -5,7 +5,10 @@ import type {
   ApiErrorResponse,
   StaffUser,
 } from './types';
-import type { ApplicantDetail, ApplicantListResponse, ApplicationListQuery, ApplicationStatus } from './applicantReviewTypes';
+import type {
+  ApplicantDetail, ApplicantListResponse, ApplicationListQuery, ApplicationStatus,
+  ApplicationStatusUpdateRequest, ApplicationStatusUpdateResponse, StatusHistoryItem, StatusHistoryResponse,
+} from './applicantReviewTypes';
 import { mockApplicantDetails, mockApplicantJob } from './mockApplicantFixtures';
 import { isMockJobAssignedTo } from './mockJobs';
 
@@ -57,11 +60,26 @@ function canReadApplicant(applicant: ApplicantDetail, user: StaffUser) {
     (applicant.status === 'Shortlisted' && isMockJobAssignedTo(applicant.jobId, user.id));
 }
 
+function historyKey(applicationId: string) {
+  return `minita-mock-status-history:${applicationId}`;
+}
+
+function readHistory(applicationId: string): StatusHistoryItem[] {
+  const stored = localStorage.getItem(historyKey(applicationId));
+  return stored ? JSON.parse(stored) as StatusHistoryItem[] : [];
+}
+
+function withCurrentStatus(applicant: ApplicantDetail): ApplicantDetail {
+  const [latest] = readHistory(applicant.id);
+  return latest ? { ...applicant, status: latest.toStatus } : applicant;
+}
+
 function readScopedApplicant(applicationId: string, user: StaffUser) {
-  const applicant = mockApplicantDetails.find((item) => item.id === applicationId);
-  if (!applicant) {
+  const fixture = mockApplicantDetails.find((item) => item.id === applicationId);
+  if (!fixture) {
     throw new ApiError(404, { code: 'APPLICATION_NOT_FOUND', message: 'The applicant was not found.' });
   }
+  const applicant = withCurrentStatus(fixture);
   if (!canReadApplicant(applicant, user)) {
     throw new ApiError(403, { code: 'FORBIDDEN', message: 'You do not have permission to access this application.' });
   }
@@ -158,7 +176,7 @@ export const mockApplicantsApi = {
     // Authorization scope is applied before search, filters, sorting, and totals.
     const scoped = window.__MINITA_APPLICANT_MOCK_EMPTY__
       ? []
-      : mockApplicantDetails.filter((applicant) => canReadApplicant(applicant, user));
+      : mockApplicantDetails.map(withCurrentStatus).filter((applicant) => canReadApplicant(applicant, user));
     const search = query.q?.trim().toLocaleLowerCase() ?? '';
     const filtered = scoped.filter((applicant) =>
       (!search || applicant.fullName.toLocaleLowerCase().includes(search) || applicant.email.toLocaleLowerCase().includes(search)) &&
@@ -202,6 +220,39 @@ export const mockApplicantsApi = {
     await waitForMockResponse('detail');
     const user = requireUser(requester);
     return applyPermissions(readScopedApplicant(applicationId, user), user);
+  },
+
+  async updateStatus(
+    applicationId: string, input: ApplicationStatusUpdateRequest, requester: StaffUser | null,
+  ): Promise<ApplicationStatusUpdateResponse> {
+    await waitForMockResponse('updateStatus');
+    const user = requireUser(requester);
+    if (user.role !== 'Recruiter') {
+      throw new ApiError(403, { code: 'FORBIDDEN', message: 'Only Recruiters can update application status.' });
+    }
+    const applicant = applyPermissions(readScopedApplicant(applicationId, user), user);
+    if (input.confirmed !== true) {
+      throw new ApiError(422, { code: 'CONFIRMATION_REQUIRED', message: 'Confirm the status change first.' });
+    }
+    if (input.expectedStatus !== applicant.status || !applicant.permissions.allowedTransitions.includes(input.status)) {
+      throw new ApiError(409, { code: 'CONFLICT', message: 'The status change conflicts with the current application.' });
+    }
+    const event: StatusHistoryItem = {
+      id: crypto.randomUUID(),
+      fromStatus: applicant.status,
+      toStatus: input.status,
+      changedBy: user.id,
+      changedByName: user.name,
+      changedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(historyKey(applicationId), JSON.stringify([event, ...readHistory(applicationId)]));
+    return { id: applicationId, status: event.toStatus };
+  },
+
+  async getStatusHistory(applicationId: string, requester: StaffUser | null): Promise<StatusHistoryResponse> {
+    await waitForMockResponse('history');
+    readScopedApplicant(applicationId, requireUser(requester));
+    return { items: readHistory(applicationId) };
   },
 
   getNotes(applicationId: string, requester: StaffUser | null): InternalNote[] {

@@ -22,10 +22,11 @@ import { InternalNotes } from './screens/hr/InternalNotes';
 import { Scorecard } from './screens/hr/Scorecard';
 import { StatusUpdate } from './screens/hr/StatusUpdate';
 import { Dashboard } from './screens/hr/Dashboard';
+import { ProductDashboard } from './screens/hr/ProductDashboard';
 import { HomePage } from './screens/public/HomePage';
 import { aiDraftForFrontend } from './data/fixtures';
 import { ProtectedRoute, useProductMode, useScreenSearchParams } from './routing';
-import type { StaffRole } from './api/types';
+import type { AiRubricPreview, StaffRole } from './api/types';
 import { API_MODE } from './api/config';
 import { ProductJobDetail, ProductJobForm, ProductJobList } from './screens/hr/JobManagementScreens';
 import { ProductRubricBuilder } from './screens/hr/ProductRubricBuilder';
@@ -35,6 +36,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
   const { screenId: routeScreenId, applicationId } = useParams();
   const [searchParams] = useScreenSearchParams(scenario);
   const productMode = useProductMode();
+  const { state } = useLocation();
   const screenId = providedScreenId ?? routeScreenId;
   switch (screenId) {
     case 'SCR-01':
@@ -57,14 +59,24 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
         : searchParams.get('state') === 'error' ? <RubricBuilder forceState="error" /> : <RubricBuilder />;
     case 'SCR-09':
       return productMode ? <ProductRubricBuilder key={searchParams.get('job')} /> : <RubricBuilder forceState="error" />;
-    case 'SCR-10':
-      return productMode
-        ? <ProductAiDraftInput key={JSON.stringify([searchParams.get('job'), searchParams.get('state')])} />
-        : <AiDraftInput />;
-    case 'SCR-11':
-      return productMode
-        ? <ProductAiRubricReview />
-        : <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
+    case 'SCR-10': {
+      const jobId = searchParams.get('job');
+      return productMode && API_MODE === 'real' && jobId
+        ? <Navigate to={`/jobs/${encodeURIComponent(jobId)}/rubric`} replace />
+        : productMode ? <ProductAiDraftInput /> : <AiDraftInput />;
+    }
+    case 'SCR-11': {
+      if (productMode && API_MODE === 'real') {
+        const jobId = searchParams.get('job');
+        const preview = state as AiRubricPreview | null;
+        if (!jobId || preview?.jobId !== jobId || !Array.isArray(preview.criteria) || !preview.criteria.length) {
+          return <Navigate to={jobId ? `/jobs/${encodeURIComponent(jobId)}/rubric` : '/jobs'} replace />;
+        }
+        return <ProductRubricBuilder key={jobId} aiCriteria={preview.criteria} />;
+      }
+      if (productMode) return <ProductAiRubricReview />;
+      return <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
+    }
     case 'SCR-12':
       return productMode
         ? <ProductPublicApplication />
@@ -84,9 +96,9 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-19':
       return productMode ? <ProductApplicantDetail key={applicationId} review="scorecard" /> : <Scorecard />;
     case 'SCR-20':
-      return <StatusUpdate />;
+      return productMode ? <ProductApplicantDetail editStatus /> : <StatusUpdate />;
     case 'SCR-21':
-      return <Dashboard />;
+      return productMode ? <ProductDashboard /> : <Dashboard />;
     case 'SCR-22':
       return productMode ? <ProductPublicJob /> : <PublicJob />;
     default:

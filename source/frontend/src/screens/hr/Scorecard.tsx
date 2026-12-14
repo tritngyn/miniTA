@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { ScreenLink as RouterLink, useScreenSearchParams } from '../../routing';
 import Button from '@mui/material/Button';
@@ -65,7 +65,7 @@ function criterionLabel(label: string, product: boolean) {
 
 export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = false, product = false, backLink }: {
   saved?: SavedScorecard;
-  onSave: (input: ScorecardInput) => void;
+  onSave: (input: ScorecardInput) => void | Promise<void>;
   isHiringManager: boolean;
   incomplete?: boolean;
   product?: boolean;
@@ -74,6 +74,8 @@ export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = fal
   const [ratings, setRatings] = useState<Record<string, string>>(() => {
     return Object.fromEntries(Object.entries(saved?.ratings ?? {}).map(([key, value]) => [key, String(value)]));
   });
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
   const [comments, setComments] = useState(saved?.comments ?? '');
   const [recommendation, setRecommendation] = useState<HiringRecommendation | ''>(
     saved?.recommendation ?? '',
@@ -87,14 +89,17 @@ export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = fal
   const missingRecommendation = isHiringManager && !recommendation;
   const hasError = missing.length > 0 || missingComments || missingRecommendation;
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saveLock.current) return;
     setAttempted(true);
     setSavedMessage(null);
     setSaveError(null);
     if (hasError) return;
+    saveLock.current = true;
+    setSaving(true);
     try {
-      onSave({
+      await onSave({
         ratings: Object.fromEntries(SCORECARD_CRITERIA.map(({ id }) => [id, Number(ratings[id])])),
         comments: comments.trim(),
         recommendation: recommendation || undefined,
@@ -102,6 +107,9 @@ export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = fal
       setSavedMessage('Scorecard saved. The application status is unchanged.');
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'The scorecard could not be saved.');
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
     }
   };
 
@@ -112,6 +120,7 @@ export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = fal
       select
       required={isHiringManager}
       value={recommendation}
+      disabled={saving}
       onChange={(event) => setRecommendation(event.target.value as HiringRecommendation | '')}
       error={attempted && missingRecommendation}
       helperText={attempted && missingRecommendation ? 'Choose one recommendation.' : 'Choose one recommendation for this applicant.'}
@@ -167,6 +176,7 @@ export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = fal
                 multiline
                 minRows={2}
                 value={comments}
+                disabled={saving}
                 onChange={(event) => setComments(event.target.value)}
                 error={attempted && missingComments}
                 helperText={attempted && missingComments ? 'Enter supporting comments.' : 'Explain the ratings and recommendation.'}
@@ -176,7 +186,7 @@ export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = fal
           <div style={{ display: 'grid', gap: 14 }}>
             {SCORECARD_CRITERIA.map((criterion) => (
               <Surface key={criterion.id} padding="16px 18px">
-                <fieldset
+                <fieldset disabled={saving}
                   style={{ border: 'none', margin: 0, padding: 0 }}
                   aria-describedby={`${criterion.id}-hint`}
                 >
@@ -226,6 +236,7 @@ export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = fal
               multiline
               minRows={3}
               value={comments}
+              disabled={saving}
               onChange={(event) => setComments(event.target.value)}
               helperText="Examples and context that explain the ratings."
             />
@@ -241,7 +252,7 @@ export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = fal
               borderTop: `1px solid ${tokens.border}`,
             }}
           >
-            <Button type="submit" variant="contained">
+            <Button type="submit" variant="contained" disabled={saving}>
               Save scorecard
             </Button>
             <span style={{ fontSize: 12.5, color: tokens.textMuted }}>

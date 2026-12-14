@@ -1,11 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from threading import Event, Thread
+from threading import Barrier, Event, Thread
 from uuid import uuid4
 
 import pytest
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, Event, Thread
-
 from fastapi.testclient import TestClient
 
 from app.applications.models import Application, ApplicationWorkItem
@@ -318,6 +316,7 @@ def test_recovery_smtp_failure_preserves_link_and_allows_retry(
     old_link = client.post(TRACKING_VIEW_URL, json={"token": old_token})
     assert old_link.status_code == 404
 
+
 def test_recruiter_can_retry_failed_tracking_email(
     client, monkeypatch, queued_application
 ):
@@ -532,3 +531,69 @@ def test_concurrent_recruiter_resend_queues_only_once(
         assert tracking.json()["officialStatus"] == "Applied"
     finally:
         second_client.close()
+
+
+def test_candidate_tracking_token_cannot_authorize_staff_api(
+    client, monkeypatch, queued_application
+):
+    reference = queued_application
+    sent = []
+
+    monkeypatch.setattr(
+        worker,
+        "send_tracking_email",
+        lambda _, app, raw: sent.append(raw),
+    )
+
+    assert process(reference) == (reference, "Sent")
+    raw = sent[0]
+
+    response = client.post(
+        "/api/public/tracking/view",
+        json={"token": raw},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["referenceCode"] == reference
+    assert response.json()["officialStatus"] == "Applied"
+
+    base = "/api/applications"
+    paths = [
+        base,
+        f"{base}/{reference}",
+        f"{base}/{reference}/cv",
+        f"{base}/{reference}/status-history",
+    ]
+
+    # A tracking token is not a staff session.
+    client.cookies.clear()
+    client.cookies.set("minita_session", raw)
+
+    for path in paths:
+        response = client.get(path)
+        assert response.status_code == 401
+
+    response = client.patch(
+        f"{base}/{reference}/status",
+        headers={"X-CSRF-Token": raw},
+        json={
+            "expectedStatus": "Applied",
+            "status": "Under Review",
+            "confirmed": True,
+        },
+    )
+
+    assert response.status_code == 401
+
+    client.cookies.clear()
+
+    with SessionLocal() as db:
+        assert db.get(Application, reference).status == "Applied"
+
+    response = client.post(
+        "/api/public/tracking/view",
+        json={"token": raw},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["officialStatus"] == "Applied"

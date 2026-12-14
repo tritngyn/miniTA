@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,6 +17,9 @@ class Settings(BaseSettings):
     smtp_starttls: bool = False
     smtp_username: str | None = None
     smtp_password: str | None = None
+    ai_rubric_url: str = ""
+    ai_rubric_model: str = ""
+    ai_rubric_api_key: SecretStr | None = None
     tracking_page_url: str = "http://localhost:8000/api/public/tracking"
 
     model_config = SettingsConfigDict(
