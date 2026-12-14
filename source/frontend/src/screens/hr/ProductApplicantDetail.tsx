@@ -15,6 +15,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Surface } from '../../components/Surface';
 import { tokens } from '../../theme';
 import { formatDate } from '../../data/store';
+import { ProductApplicantStatus } from './ProductApplicantStatus';
 
 function errorTitle(error: unknown) {
   if (error instanceof ApiError && error.status === 401) return 'Your session has expired';
@@ -36,9 +37,21 @@ function MatchingResult({ applicant }: { applicant: ApplicantDetailResponse }) {
         <strong className="tabular" style={{ fontSize: 32 }}>{applicant.matchScore === null ? 'Unavailable' : `${applicant.matchScore}%`}</strong>
         <span style={{ color: tokens.textSecondary }}>matching score</span>
       </div>
-      {applicant.evidence.length === 0 ? (
+      {applicant.evidence.length ? (
+        <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 12 }}>
+          {applicant.evidence.map((item) => (
+            <li key={item.criterionId}>
+              <strong>{item.criterionLabel}</strong>
+              <span style={{ marginLeft: 8, color: tokens.textSecondary }}>{item.outcome} · {item.weightPercent}% weight</span>
+              {item.evidenceExcerpt !== null ? (
+                <blockquote style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>{item.evidenceExcerpt}</blockquote>
+              ) : <p style={{ margin: '4px 0 0', color: tokens.textSecondary }}>No evidence found in the CV.</p>}
+            </li>
+          ))}
+        </ul>
+      ) : (
         <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>No criterion evidence was returned.</p>
-      ) : null}
+      )}
       <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>Matching supports human review. The application status is decided separately.</p>
     </>
   );
@@ -168,6 +181,9 @@ export function ProductApplicantDetail() {
             <Surface><MatchingResult applicant={applicant} /></Surface>
           </Section>
 
+          {API_MODE === 'real' ? (
+            <ProductApplicantStatus applicant={applicant} onReload={() => setRefreshKey((current) => current + 1)} />
+          ) : null}
           <Section title="Screening answers" id="product-applicant-answers">
             <Surface>
               {applicant.answers.length ? (

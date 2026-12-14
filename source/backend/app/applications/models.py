@@ -169,3 +169,50 @@ class StatusChange(Base):
     changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ApplicationNote(Base):
+    __tablename__ = "application_notes"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    author_id: Mapped[str] = mapped_column(ForeignKey("staff_users.id"))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Scorecard(Base):
+    __tablename__ = "scorecards"
+    __table_args__ = (
+        CheckConstraint(
+            "communication BETWEEN 1 AND 5 AND craft BETWEEN 1 AND 5 "
+            "AND collaboration BETWEEN 1 AND 5 AND ownership BETWEEN 1 AND 5",
+            name="ck_scorecards_ratings",
+        ),
+        CheckConstraint(
+            "recommendation IN ('Recommend Hire', 'Do Not Hire', 'Need Discussion')",
+            name="ck_scorecards_recommendation",
+        ),
+        UniqueConstraint("application_id", "author_id", "idempotency_key", name="uq_scorecards_request"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"))
+    author_id: Mapped[str] = mapped_column(ForeignKey("staff_users.id"))
+    communication: Mapped[int]
+    craft: Mapped[int]
+    collaboration: Mapped[int]
+    ownership: Mapped[int]
+    comments: Mapped[str | None] = mapped_column(Text)
+    recommendation: Mapped[str | None] = mapped_column(String(32))
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    @property
+    def ratings(self) -> dict[str, int]:
+        return {
+            "communication": self.communication,
+            "craft": self.craft,
+            "collaboration": self.collaboration,
+            "ownership": self.ownership,
+        }

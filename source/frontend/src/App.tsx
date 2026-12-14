@@ -93,7 +93,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-19':
       return <Scorecard />;
     case 'SCR-20':
-      return <StatusUpdate />;
+      return productMode && API_MODE === 'real' ? <Navigate to=".." relative="path" replace /> : <StatusUpdate />;
     case 'SCR-21':
       return <Dashboard />;
     case 'SCR-22':

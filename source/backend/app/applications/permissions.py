@@ -49,17 +49,17 @@ def require_application_access(
     db: Session,
     auth: AuthContext,
     application_id: str,
+    *,
+    lock: bool = False,
 ) -> Application:
     """Return an application only when it is within the current staff scope."""
 
     scope = application_scope(auth)
 
-    application = db.scalar(
-        select(Application).where(
-            Application.id == application_id,
-            scope,
-        )
-    )
+    statement = select(Application).where(Application.id == application_id, scope)
+    if lock:
+        statement = statement.with_for_update(of=Application).execution_options(populate_existing=True)
+    application = db.scalar(statement)
 
     if application is not None:
         return application
