@@ -88,7 +88,7 @@ def test_ai_preview_and_manual_fallback(client, monkeypatch, draft_job, scenario
     def provider(request):
         body = json.loads(request.content)
         assert [message["role"] for message in body["messages"]] == ["system", "user"]
-        assert body["messages"][1]["content"] == "Build Python services"
+        assert body["messages"][1]["content"] == job["description"]
         assert job["id"] not in request.content.decode()
         if scenario == "timeout":
             raise httpx.ReadTimeout("test", request=request)
@@ -103,11 +103,17 @@ def test_ai_preview_and_manual_fallback(client, monkeypatch, draft_job, scenario
     monkeypatch.setattr(ai_rubric.httpx, "AsyncClient", lambda **kwargs: request_client(
         transport=httpx.MockTransport(provider), **kwargs
     ))
-    response = client.post(f"{path}/rubric/ai-draft", headers=headers, json={
-        "jobDescription": " Build Python services ",
-    })
+    response = client.post(f"{path}/rubric/ai-draft", headers=headers)
+    if scenario == "ok":
+        legacy_request = client.post(f"{path}/rubric/ai-draft", headers=headers, json={
+            "jobDescription": "An unsaved replacement from an older client",
+        })
+        assert legacy_request.status_code == 200
+        assert legacy_request.json() == response.json()
     assert response.status_code == status, response.text
-    assert client.get(path).json()["rubric"] == job["rubric"]
+    persisted_job = client.get(path).json()
+    assert persisted_job["rubric"] == job["rubric"]
+    assert persisted_job["description"] == job["description"]
     if code:
         assert response.json()["code"] == code
         criteria = [{"name": "Python", "criterionType": "required_skill", "weight": "100.00"}]

@@ -48,9 +48,9 @@ export const jobsApi = {
     return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}`, { method: 'PATCH', body: input, csrfToken });
   },
 
-  generateRubricDraft(jobId: string, jobDescription: string, csrfToken: string, signal: AbortSignal) {
+  generateRubricDraft(jobId: string, csrfToken: string, signal: AbortSignal) {
     return apiRequest<{ status: 'Draft'; criteria: AiRubricCriterion[] }>(`/jobs/${encodeURIComponent(jobId)}/rubric/ai-draft`, {
-      method: 'POST', body: { jobDescription }, csrfToken, signal,
+      method: 'POST', csrfToken, signal,
     });
   },
 

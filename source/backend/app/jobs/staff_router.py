@@ -22,7 +22,6 @@ from app.jobs.models import (
     StaffUser,
 )
 from app.jobs.staff_schemas import (
-    AiRubricDraftIn,
     AiRubricDraftOut,
     AssignedManagerOut,
     AssignmentActorOut,
@@ -378,22 +377,31 @@ def list_assignment_history(
     ]
 
 
-def _require_ai_draft_job(
+def _load_ai_job_description(
     job_id: str,
     _: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
-) -> None:
-    _require_draft_job(_load_job_or_404(db, job_id))
+) -> str:
+    job = _load_job_or_404(db, job_id)
+    _require_draft_job(job)
+    description = job.description.strip()
     db.rollback()
+
+    if not description or len(description) > 15_000:
+        raise AppError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "AI_JOB_DESCRIPTION_INVALID",
+            "The saved job description must contain 1 to 15,000 characters. Edit it in the job details.",
+        )
+    return description
 
 
 @router.post("/{job_id}/rubric/ai-draft", response_model=AiRubricDraftOut)
 async def preview_ai_rubric(
-    payload: AiRubricDraftIn,
-    _: None = Depends(_require_ai_draft_job),
+    description: str = Depends(_load_ai_job_description),
 ) -> AiRubricDraftOut:
-    """Generate a preview. Saving and approving still use the rubric endpoints."""
-    return await generate_rubric_draft(payload.job_description, get_settings())
+    """Generate a preview from the saved JD. Saving and approval use separate endpoints."""
+    return await generate_rubric_draft(description, get_settings())
 
 
 @router.put("/{job_id}/rubric", response_model=JobDetailOut, status_code=status.HTTP_200_OK)

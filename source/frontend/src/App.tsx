@@ -10,7 +10,6 @@ import { JobForm } from './screens/hr/JobForm';
 import { JobList } from './screens/hr/JobList';
 import { JobDetail } from './screens/hr/JobDetail';
 import { AiDraftInput } from './screens/hr/AiDraftInput';
-import { ProductAiDraftInput } from './screens/hr/ProductAiDraftInput';
 import { ApplicationSubmitted } from './screens/candidate/ApplicationSubmitted';
 import { StatusPortal } from './screens/candidate/StatusPortal';
 import { LinkUnavailable, ProductLinkUnavailable } from './screens/candidate/LinkUnavailable';
@@ -60,7 +59,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-10': {
       const jobId = searchParams.get('job');
       return productMode && API_MODE === 'real' && jobId
-        ? <ProductAiDraftInput key={jobId} jobId={jobId} />
+        ? <Navigate to={`/jobs/${encodeURIComponent(jobId)}/rubric`} replace />
         : <AiDraftInput />;
     }
     case 'SCR-11': {
@@ -68,7 +67,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
         const jobId = searchParams.get('job');
         const preview = state as AiRubricPreview | null;
         if (!jobId || preview?.jobId !== jobId || !Array.isArray(preview.criteria) || !preview.criteria.length) {
-          return <Navigate to=".." relative="path" replace />;
+          return <Navigate to={jobId ? `/jobs/${encodeURIComponent(jobId)}/rubric` : '/jobs'} replace />;
         }
         return <ProductRubricBuilder key={jobId} aiDraft={preview.criteria} />;
       }

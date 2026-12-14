@@ -46,13 +46,12 @@ tiếp tục bằng rubric thủ công. Dùng JD hư cấu với project free ti
 Xem [bảng giá và cách Google dùng dữ liệu](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-flash-lite).
 
 Để kiểm tra nhà cung cấp, dùng `POST /api/jobs/{jobId}/rubric/ai-draft` trên
-job Draft, với cookie Recruiter, `X-CSRF-Token` và body
-`{ "jobDescription": "<JD thử>" }`. Xem [contract API](pa5-backend-contract.md).
+job Draft với cookie Recruiter và `X-CSRF-Token`. API đọc JD đã lưu của job. Xem [contract API](pa5-backend-contract.md).
 Trên frontend thật, mở một job Draft rồi chọn **Edit rubric** hoặc
-**Create rubric**, sau đó chọn **Draft with AI assistant**. Kiểm tra JD,
-tạo nháp và sửa tiêu chí trước khi lưu. Duyệt rubric là thao tác riêng sau
-khi lưu và tổng trọng số đạt 100%. Nếu Gemini gặp lỗi, dùng **Open the
-manual editor** hoặc thử lại từ cùng JD.
+**Create rubric**, sau đó bấm **Draft with AI assistant** để tạo bản nháp từ JD
+đã lưu. Sửa tiêu chí ở màn review rồi lưu. Duyệt rubric là thao tác riêng sau
+khi lưu và tổng trọng số đạt 100%. Nếu Gemini gặp lỗi, thử lại hoặc chỉnh
+rubric thủ công ngay trong editor.
 
 ## Khi cần URL HTTPS cho giảng viên
 

@@ -18,7 +18,7 @@ for existing applications.
 ## F03 · Generate a rubric preview
 
 `POST /api/jobs/{jobId}/rubric/ai-draft` requires a Recruiter and a Draft job.
-The body is `{ "jobDescription": "<pasted JD>" }`, up to 15,000 characters after trimming.
+The server reads the saved job description, up to 15,000 characters after trimming. Send an empty body.
 The response uses the manual rubric criterion shape.
 
 ```json
@@ -47,7 +47,7 @@ Edit the preview in the rubric editor. Use `PUT /api/jobs/{jobId}/rubric` to
 save and `POST /api/jobs/{jobId}/rubric/approve` to explicitly approve it.
 Offer **Create manually** on `503 AI_RUBRIC_UNAVAILABLE`,
 `504 AI_RUBRIC_TIMEOUT` or `502 AI_RUBRIC_INVALID_RESPONSE`.
-The provider receives the pasted JD and rubric instructions only.
+The provider receives the saved JD and rubric instructions only.
 
 ## F06 · Process matching
 

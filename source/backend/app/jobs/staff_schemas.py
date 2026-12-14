@@ -85,12 +85,6 @@ class RubricUpdateIn(BaseModel):
     criteria: list[RubricCriterionIn] = Field(min_length=1)
 
 
-class AiRubricDraftIn(BaseModel):
-    job_description: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=15_000)
-    ] = Field(alias="jobDescription")
-
-
 class AiRubricCriterion(RubricCriterionIn):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     id: None = Field(default=None, exclude=True)
