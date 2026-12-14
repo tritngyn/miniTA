@@ -152,14 +152,18 @@ Backend contract v3 records the approved O-1/O-5/Q-A1/Q-A4/CL-01 decisions and i
 results.
 
 Matching-score sorting remains unavailable in real mode; the existing score-sort affordance is
-mock-only and the real scoring UI is deferred to PR-12. Notes, scorecard editing, and status mutation
-remain separate API milestones and are not linked from this product detail screen.
+mock-only and the real scoring UI is deferred to PR-12. Notes and scorecard editing are separate API milestones.
+
+PR-10 uses Applicant Review API Contract v4 at backend commit `c795b68`. Product SCR-20 at
+`/applicants/:applicationId/status` uses the transitions returned by Applicant Detail. Confirm sends
+`PATCH /api/applications/{applicationId}/status` with the expected status and the session CSRF token.
+Applicant Detail reads `GET /api/applications/{applicationId}/status-history` in the current staff
+scope. Success and HTTP 409 trigger fresh reads, and opening the inbox fetches the current list.
 
 ## Recruitment Dashboard metrics (SCR-21)
 
 Recruiters use `/dashboard`. Mock mode uses PA4 TC-25 rows D1–D6 from sections 4.2.25
-and FR-32–34, with a fixed reporting instant of 2026-12-14 00:00 UTC. Real mode shows the
-pending Dashboard API state until the contract is available.
+and FR-32–34, with a fixed reporting instant of 2026-12-14 00:00 UTC. Real mode reads the Recruiter dashboard API. The job selector sends a jobId filter to the backend.
 
 - **Current counts** count each application ID once by job and official current status.
   These totals include all submission dates for the selected jobs.

@@ -11,6 +11,9 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import { API_MODE } from '../../api/config';
+import { ApiError } from '../../api/client';
+import { getDashboard, type DashboardResponse } from '../../api/dashboard';
+import { useAuth } from '../../auth/AuthProvider';
 import { HrShell } from '../../components/AppShell';
 import { Callout } from '../../components/Callout';
 import { EmptyState } from '../../components/EmptyState';
@@ -36,14 +39,106 @@ export function ProductDashboard() {
         description={API_MODE === 'mock' ? 'Demo data from the PA4 TC-25 fixture.' : undefined}
         actions={<Button variant="outlined" component={RouterLink} to="/applicants">Open applicant inbox</Button>}
       />
-      {API_MODE === 'mock' ? (
-        <MockDashboard />
-      ) : (
-        <Callout variant="info" role="status" title="Dashboard data unavailable">
-          Dashboard metrics are waiting for the backend API.
-        </Callout>
-      )}
+      {API_MODE === 'mock' ? <MockDashboard /> : <RealDashboard />}
     </HrShell>
+  );
+}
+
+type Metrics = ReturnType<typeof summarizeDashboard>;
+type JobOption = Pick<Metrics['jobs'][number], 'id' | 'title'>;
+
+function metricsFromApi(data: DashboardResponse): Metrics {
+  const jobs = data.byJob.map(({ jobId, jobTitle, counts, total }) => ({
+    id: jobId, title: jobTitle, counts, total,
+  }));
+  const counts: Metrics['counts'] = { Applied: 0, 'Under Review': 0, Shortlisted: 0, Hired: 0, Rejected: 0 };
+  for (const job of jobs) for (const status of DASHBOARD_STATUSES) counts[status] += job.counts[status];
+
+  return {
+    jobs,
+    counts,
+    total: jobs.reduce((total, job) => total + job.total, 0),
+    scoreBuckets: data.scoreDistribution.bands.map(({ minScore, maxScore, maxInclusive, count }) => ({
+      label: '[' + minScore + ', ' + maxScore + (maxInclusive ? ']' : ')'),
+      min: minScore,
+      max: maxScore,
+      count,
+    })),
+    pending: data.scoreDistribution.pending,
+    failed: data.scoreDistribution.failed,
+    funnel: data.conversion.stages.map(({ status, reached }) => {
+      const percent = data.conversion.steps.find((step) => step.toStatus === status)?.percent;
+      return { stage: status, reached, conversion: percent == null ? null : percent / 100 };
+    }),
+  };
+}
+
+function DashboardJobFilter({ jobFilter, jobs, onChange }: {
+  jobFilter: string;
+  jobs: JobOption[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+      <Field id="product-dashboard-job" select label="Job" value={jobFilter}
+        onChange={(event) => onChange(event.target.value)} sx={{ width: 320, maxWidth: '100%' }}>
+        <MenuItem value="all">All jobs</MenuItem>
+        {jobs.map(({ id, title }) => <MenuItem key={id} value={id}>{title}</MenuItem>)}
+      </Field>
+      {jobFilter !== 'all' && <Button variant="text" onClick={() => onChange('all')}>Clear job filter</Button>}
+    </Box>
+  );
+}
+
+function DashboardError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <Callout variant="error" role="alert" title="Dashboard data could not be loaded"
+      action={<Button variant="outlined" onClick={onRetry}>Retry</Button>}>
+      {message}
+    </Callout>
+  );
+}
+
+function RealDashboard() {
+  const { refreshSession } = useAuth();
+  const [jobFilter, setJobFilter] = useState('all');
+  const [jobs, setJobs] = useState<JobOption[]>([]);
+  const [load, setLoad] = useState<
+    { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; data: DashboardResponse }
+  >({ state: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getDashboard(jobFilter === 'all' ? null : jobFilter, controller.signal).then((data) => {
+      if (controller.signal.aborted) return;
+      if (jobFilter === 'all') {
+        setJobs(data.byJob.map(({ jobId, jobTitle }) => ({ id: jobId, title: jobTitle })));
+      }
+      setLoad({ state: 'ready', data });
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      setLoad({ state: 'error', message: error instanceof Error ? error.message : 'Try loading the dashboard again.' });
+      if (error instanceof ApiError && error.status === 401) void refreshSession();
+    });
+    return () => controller.abort();
+  }, [jobFilter, attempt, refreshSession]);
+
+  return (
+    <>
+      <DashboardJobFilter jobFilter={jobFilter} jobs={jobs} onChange={(value) => {
+        if (value === jobFilter) return;
+        setLoad({ state: 'loading' });
+        setJobFilter(value);
+      }} />
+      {load.state === 'loading' && <p role="status">Loading dashboard data…</p>}
+      {load.state === 'error' && <DashboardError message={load.message} onRetry={() => {
+        setLoad({ state: 'loading' });
+        setAttempt((current) => current + 1);
+      }} />}
+      {load.state === 'ready' && <DashboardMetrics metrics={metricsFromApi(load.data)} jobFilter={jobFilter}
+        cohortDays={load.data.conversion.cohortDays} />}
+    </>
   );
 }
 
@@ -64,37 +159,34 @@ function MockDashboard() {
 
   if (load.state === 'loading') return <p role="status">Loading dashboard data…</p>;
   if (load.state === 'error') {
-    return (
-      <Callout
-        variant="error"
-        role="alert"
-        title="Dashboard data could not be loaded"
-        action={<Button variant="outlined" onClick={() => {
-          setLoad({ state: 'loading' });
-          setAttempt((current) => current + 1);
-        }}>Retry</Button>}
-      >
-        {load.message}
-      </Callout>
-    );
+    return <DashboardError message={load.message} onRetry={() => {
+      setLoad({ state: 'loading' });
+      setAttempt((current) => current + 1);
+    }} />;
   }
 
   const { dataset } = load;
-  const metrics = summarizeDashboard(dataset, jobFilter);
+  return (
+    <>
+      <DashboardJobFilter jobFilter={jobFilter} jobs={dataset.jobs} onChange={setJobFilter} />
+      <DashboardMetrics metrics={summarizeDashboard(dataset, jobFilter)} jobFilter={jobFilter} cohortDays={30}
+        cohortDescription={'Mock reporting window ending ' + reportDate.format(new Date(dataset.asOf)) + ' UTC.'} />
+    </>
+  );
+}
+
+function DashboardMetrics({ metrics, jobFilter, cohortDays, cohortDescription }: {
+  metrics: Metrics;
+  jobFilter: string;
+  cohortDays: number;
+  cohortDescription?: string;
+}) {
+  const conversionTitle = cohortDays + '-day pipeline conversion';
   const rows = [...metrics.jobs, { id: 'total', title: 'All shown jobs', counts: metrics.counts, total: metrics.total }];
   const maxBucket = Math.max(1, ...metrics.scoreBuckets.map(({ count }) => count));
 
   return (
     <>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-        <Field id="product-dashboard-job" select label="Job" value={jobFilter}
-          onChange={(event) => setJobFilter(event.target.value)} sx={{ width: 320, maxWidth: '100%' }}>
-          <MenuItem value="all">All jobs</MenuItem>
-          {dataset.jobs.map(({ id, title }) => <MenuItem key={id} value={id}>{title}</MenuItem>)}
-        </Field>
-        {jobFilter !== 'all' && <Button variant="text" onClick={() => setJobFilter('all')}>Clear job filter</Button>}
-      </Box>
-
       {metrics.total === 0 && (
         <Box sx={{ mt: 3 }}>
           <EmptyState
@@ -149,11 +241,10 @@ function MockDashboard() {
           </Surface>
         </Section>
 
-        <Section title="30-day pipeline conversion"
-          description={`Mock reporting window ending ${reportDate.format(new Date(dataset.asOf))} UTC.`}
+        <Section title={conversionTitle} description={cohortDescription}
           id="product-dashboard-conversion">
           <TableContainer sx={{ background: tokens.surface, border: `1px solid ${tokens.border}`, borderRadius: '10px' }}>
-            <Table size="small" aria-label="30-day pipeline conversion">
+            <Table size="small" aria-label={conversionTitle}>
               <TableHead>
                 <TableRow>
                   <TableCell scope="col">Stage</TableCell>
