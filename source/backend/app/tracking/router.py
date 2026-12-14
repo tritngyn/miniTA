@@ -22,9 +22,11 @@ from app.tracking.models import (
     ApplicationTrackingToken,
 )
 from app.tracking.worker import (
-    TRACKING_LIFETIME,
     DeliveryUnknown,
     TrackingRecipient,
+    active_tracking_token,
+    lock_tracking_application,
+    new_tracking_token,
     send_recovery_challenge_email,
     send_tracking_email,
 )
@@ -183,11 +185,7 @@ def verify_tracking_recovery(
                     ),
                 )
 
-            application = db.get(
-                Application,
-                challenge.application_id,
-                with_for_update=True,
-            )
+            application = lock_tracking_application(db, challenge.application_id)
             if application is None or challenge.expires_at <= utc_now():
                 return JSONResponse(
                     status_code=400,
@@ -199,25 +197,13 @@ def verify_tracking_recovery(
                 )
 
             now = utc_now()
-            active_token = db.scalar(
-                select(ApplicationTrackingToken).where(
-                    ApplicationTrackingToken.application_id == application.id,
-                    ApplicationTrackingToken.revoked_at.is_(None),
-                )
-            )
+            active_token = active_tracking_token(db, application.id)
             if active_token is not None:
                 active_token.revoked_at = now
                 db.flush()
 
             raw_token = generate_token()
-            db.add(
-                ApplicationTrackingToken(
-                    token_hash=hash_token(raw_token),
-                    application_id=application.id,
-                    issued_at=now,
-                    expires_at=now + TRACKING_LIFETIME,
-                )
-            )
+            db.add(new_tracking_token(application.id, hash_token(raw_token), now))
             challenge.used_at = now
             db.flush()
 
@@ -289,6 +275,13 @@ def resend_tracking_email(
             404,
             "APPLICATION_NOT_FOUND",
             "Application email work was not found.",
+        )
+
+    if work.status == "Unknown":
+        raise AppError(
+            409,
+            "EMAIL_RESEND_NOT_ALLOWED",
+            "Delivery could not be confirmed. Ask the candidate to use tracking recovery.",
         )
 
     if work.status != "Failed":
