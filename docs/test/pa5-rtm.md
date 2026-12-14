@@ -152,7 +152,7 @@ Review and close remaining gaps before release acceptance.
 - Verification build: b9d8a0a.
 - Fresh database migration: Passed.
 - API readiness: HTTP 200; database ready.
-- Evidence: EV25, dated 2026-12-14.
+- Evidence: EV-26, dated 2026-12-14.
 - Remaining verification: Upgrade of an existing database
   and final release-build regression.
 
@@ -327,9 +327,9 @@ Reference production-code commit: b9d8a0a.
 - Hiring Managers can read their own scorecards and submit
   scorecards only within their authorized application scope.
 - Scorecard submission does not change official status/history.
-- Fresh database migration and API readiness passed (EV25).
+- Fresh database migration and API readiness passed (EV-26).
 - Integrated backend regression: 141 passed, 10 warnings,
-  6.96s (EV26).
+  6.96s (EV-27).
 
 Additional QA branch: feature/gman-pa5-qa-regression.
 Test-only commit: 887f1b0.
@@ -352,7 +352,7 @@ Full regression with additional tests: 151 passed,
 10 warnings, 5.12s.
 
 Environment: Isolated local Docker/PostgreSQL regression.
-Evidence: Recorded in the shared evidence spreadsheet.
+Evidence: EV-28 in the shared evidence spreadsheet.
 Production code changes: None in the additional QA commit.
 Handoff: Nguyen Cao Triet notified on 2026-12-14.
 
