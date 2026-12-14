@@ -10,12 +10,14 @@ import { JobForm } from './screens/hr/JobForm';
 import { JobList } from './screens/hr/JobList';
 import { JobDetail } from './screens/hr/JobDetail';
 import { AiDraftInput } from './screens/hr/AiDraftInput';
+import { ProductAiDraftInput, ProductAiRubricReview } from './screens/hr/ProductAiRubric';
 import { ApplicationSubmitted } from './screens/candidate/ApplicationSubmitted';
 import { StatusPortal } from './screens/candidate/StatusPortal';
 import { LinkUnavailable, ProductLinkUnavailable } from './screens/candidate/LinkUnavailable';
 import { ProductStatusPortal } from './screens/candidate/ProductStatusPortal';
 import { PublicJob } from './screens/candidate/PublicJob';
 import { ApplicantDetail } from './screens/hr/ApplicantDetail';
+import { ProductApplicantDetail } from './screens/hr/ProductApplicantDetail';
 import { InternalNotes } from './screens/hr/InternalNotes';
 import { Scorecard } from './screens/hr/Scorecard';
 import { StatusUpdate } from './screens/hr/StatusUpdate';
@@ -30,7 +32,7 @@ import { ProductRubricBuilder } from './screens/hr/ProductRubricBuilder';
 import { ProductPublicApplication, ProductPublicJob } from './screens/candidate/ProductPublicJob';
 
 function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: string; scenario?: string }) {
-  const { screenId: routeScreenId } = useParams();
+  const { screenId: routeScreenId, applicationId } = useParams();
   const [searchParams] = useScreenSearchParams(scenario);
   const productMode = useProductMode();
   const { state } = useLocation();
@@ -52,15 +54,15 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
       return productMode ? <ProductJobDetail key={searchParams.get('job')} /> : <JobDetail />;
     case 'SCR-08':
       return productMode
-        ? <ProductRubricBuilder />
+        ? <ProductRubricBuilder key={searchParams.get('job')} />
         : searchParams.get('state') === 'error' ? <RubricBuilder forceState="error" /> : <RubricBuilder />;
     case 'SCR-09':
-      return productMode ? <ProductRubricBuilder /> : <RubricBuilder forceState="error" />;
+      return productMode ? <ProductRubricBuilder key={searchParams.get('job')} /> : <RubricBuilder forceState="error" />;
     case 'SCR-10': {
       const jobId = searchParams.get('job');
       return productMode && API_MODE === 'real' && jobId
         ? <Navigate to={`/jobs/${encodeURIComponent(jobId)}/rubric`} replace />
-        : <AiDraftInput />;
+        : productMode ? <ProductAiDraftInput /> : <AiDraftInput />;
     }
     case 'SCR-11': {
       if (productMode && API_MODE === 'real') {
@@ -69,8 +71,9 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
         if (!jobId || preview?.jobId !== jobId || !Array.isArray(preview.criteria) || !preview.criteria.length) {
           return <Navigate to={jobId ? `/jobs/${encodeURIComponent(jobId)}/rubric` : '/jobs'} replace />;
         }
-        return <ProductRubricBuilder key={jobId} aiDraft={preview.criteria} />;
+        return <ProductRubricBuilder key={jobId} aiCriteria={preview.criteria} />;
       }
+      if (productMode) return <ProductAiRubricReview />;
       return <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
     }
     case 'SCR-12':
@@ -88,9 +91,9 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-17':
       return <ApplicantDetail />;
     case 'SCR-18':
-      return <InternalNotes />;
+      return productMode ? <ProductApplicantDetail key={applicationId} review="notes" /> : <InternalNotes />;
     case 'SCR-19':
-      return <Scorecard />;
+      return productMode ? <ProductApplicantDetail key={applicationId} review="scorecard" /> : <Scorecard />;
     case 'SCR-20':
       return productMode && API_MODE === 'real' ? <Navigate to=".." relative="path" replace /> : <StatusUpdate />;
     case 'SCR-21':
@@ -141,7 +144,7 @@ export default function App() {
       <Route path="/jobs/:jobId" element={<StaffRoute screenId="SCR-07" roles={['Recruiter']} />} />
       <Route path="/applicants" element={<StaffRoute screenId="SCR-04" />} />
       <Route path="/hiring-manager/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['HiringManager']} />} />
-      <Route path="/applicants/:applicationId/notes" element={<StaffRoute screenId="SCR-18" />} />
+      <Route path="/applicants/:applicationId/notes" element={<StaffRoute screenId="SCR-18" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId/status" element={<StaffRoute screenId="SCR-20" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId" element={<StaffRoute screenId="SCR-17" />} />

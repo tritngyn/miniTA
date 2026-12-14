@@ -12,7 +12,7 @@ import MenuItem from '@mui/material/MenuItem';
 import { ApiError } from '../../api/client';
 import { API_MODE } from '../../api/config';
 import { jobsApi } from '../../api/jobs';
-import type { AiRubricCriterion, CriterionType, JobResponse, RubricCriterionInput, ScreeningQuestionInput } from '../../api/types';
+import type { CriterionType, JobResponse, RubricCriterionInput, ScreeningQuestionInput } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
 import { Field } from '../../components/FormField';
@@ -50,7 +50,7 @@ const toCents = (value: string): number | null => {
 };
 const messageFor = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed. Try again.';
 
-export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[] } = {}) {
+export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriterionInput[] } = {}) {
   const navigate = useNavigate();
   const [searchParams] = useScreenSearchParams();
   const jobId = searchParams.get('job');
@@ -86,13 +86,13 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
     jobsApi.get(jobId).then((result) => {
       if (!active) return;
       setJob(result);
-      const preview = result.status === 'Draft' ? aiDraft : undefined;
+      const preview = result.status === 'Draft' ? aiCriteria : undefined;
       const source = preview ?? result.rubric?.criteria ?? [];
       setRubricDirty(Boolean(preview));
       setCriteria(source.map((criterion) => ({
         id: 'id' in criterion && typeof criterion.id === 'string' ? criterion.id : undefined,
         name: criterion.name, criterionType: criterion.criterionType,
-        weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+        weight: String(criterion.weight), minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
         aliases: (criterion.aliases ?? []).join(', '),
       })));
       setQuestions(result.screeningQuestions.map((question) => ({
@@ -106,7 +106,7 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
       draftRequest.current?.abort();
       draftRequest.current = null;
     };
-  }, [jobId, aiDraft]);
+  }, [jobId, aiCriteria]);
 
   const totalCents = useMemo(() => criteria.reduce((sum, criterion) => sum + (toCents(criterion.weight) ?? 0), 0), [criteria]);
   const totalWeight = (totalCents / 100).toFixed(2).replace(/\.00$/, '');
@@ -188,14 +188,14 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
     setSavingRubric(true);
     try {
       const updated = await jobsApi.updateRubric(job.id, { criteria: body }, csrfToken);
-      if (aiDraft) {
+      if (aiCriteria && API_MODE === 'real') {
         navigate(`/jobs/${encodeURIComponent(job.id)}/rubric`, { replace: true });
         return;
       }
       setJob(updated);
       setCriteria((updated.rubric?.criteria ?? []).map((criterion) => ({
         id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
-        weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+        weight: String(criterion.weight), minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
         aliases: (criterion.aliases ?? []).join(', '),
       })));
       setRubricDirty(false);
@@ -248,10 +248,10 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
 
   return (
     <HrShell breadcrumb={<span><RouterLink to="/jobs">Job postings</RouterLink> / <RouterLink to={`/jobs/${encodeURIComponent(job.id)}`}>{job.title}</RouterLink> / Rubric</span>}>
-      <PageHeader title={aiDraft ? 'Review AI rubric draft' : 'Manual rubric builder'}
-        description={aiDraft ? 'Review and edit the suggested criteria before saving them to the job.' : 'Define job-specific evaluation criteria, weights and candidate screening questions.'}
+      <PageHeader title={aiCriteria ? 'Review AI rubric draft' : 'Manual rubric builder'}
+        description={aiCriteria ? 'Review and edit the suggested criteria before saving them to the job.' : 'Define job-specific evaluation criteria, weights and candidate screening questions.'}
         actions={<Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>Back to job</Button>} />
-      {API_MODE === 'real' && !readOnly && !aiDraft ? (
+      {API_MODE === 'real' && !readOnly && !aiCriteria ? (
         <Button type="button" variant="outlined" sx={{ mb: 2 }} aria-busy={generatingDraft}
           disabled={rubricBusy || savingQuestions || !csrfToken} onClick={() => void generateDraft()}>
           {generatingDraft ? 'Generating draft…' : 'Draft with AI assistant'}
@@ -308,7 +308,7 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
         </Surface>
       </Section>
 
-      <Section title="Candidate screening questions" description="These questions are job application fields, separate from rubric scoring criteria." id="screening-questions">
+      {!aiCriteria ? <Section title="Candidate screening questions" description="These questions are job application fields, separate from rubric scoring criteria." id="screening-questions">
         <Surface>
           {questions.length === 0 ? <p style={{ marginTop: 0, color: tokens.textSecondary }}>No screening questions added.</p> : null}
           <div style={{ display: 'grid', gap: 16 }}>
@@ -325,7 +325,7 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
             <Button variant="contained" onClick={() => void saveQuestions()} disabled={savingQuestions || generatingDraft}>{savingQuestions ? 'Saving…' : 'Save questions'}</Button>
           </div> : null}
         </Surface>
-      </Section>
+      </Section> : null}
     </HrShell>
   );
 }
