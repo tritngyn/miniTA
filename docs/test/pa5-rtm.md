@@ -135,7 +135,7 @@ Review and close remaining gaps before release acceptance.
 
 ### IR-01 — Parallel Alembic migrations
 
-- Status: Open; resolution approach agreed on 2026-12-11.
+- Status: Resolution implemented and verified on a fresh QA database on 2026-12-14.
 - Status history revision: 0007_status_changes.
 - Tracking recovery revision: 0007_tracking_recovery.
 - Shared parent revision: 0006_match_results.
@@ -146,7 +146,15 @@ Review and close remaining gaps before release acceptance.
 - Verification: Confirm a single head, successful database
   upgrade and regression results on the integrated build.
 - Classification: Integration risk, not a confirmed defect.
-- Implementation and verification: Pending.
+- Implementation: 0008_application_reviews merges both
+  0007 revisions. The resulting head is
+  0009_rubric_criterion_aliases.
+- Verification build: b9d8a0a.
+- Fresh database migration: Passed.
+- API readiness: HTTP 200; database ready.
+- Evidence: EV25, dated 2026-12-14.
+- Remaining verification: Upgrade of an existing database
+  and final release-build regression.
 
 ## 9. RTM completion checklist
 
@@ -236,7 +244,9 @@ or confirmation that every acceptance criterion has passed.
 
 ## 11. Protected-action verification matrix
 
-Reference build: d3c74e7.
+Original reference build: d3c74e7.
+Integrated reference build: b9d8a0a.
+Additional authorization test commit: 887f1b0.
 Test source: source/backend/tests/test_staff_applications.py.
 
 HM scope requires both current job assignment and
@@ -251,8 +261,8 @@ Shortlisted application status.
 | Matching evidence | Allow | Allow | Deny | Deny via detail | Local tests |
 | Status update | Allow valid transition | Deny | Deny | Deny | Local tests including out-of-scope HM denial |
 | Status history | Allow | Allow | Deny | Deny | Local tests |
-| Internal notes | Allow | Deny | Deny | Deny | Pending integration |
-| Scorecard | Allow | Allow | Deny | Deny | Pending integration |
+| Internal notes | Allow | Deny | Deny | Deny | Integrated tests passed |
+| Scorecard | Allow | Read own / submit | Deny | Deny | Integrated tests passed |
 
 ### 11.1 Reviewed test coverage
 
@@ -274,7 +284,7 @@ Shortlisted application status.
 | test_status_history_anonymous_denied | Anonymous history denial |
 | test_status_history_expired_session | Expired session history denial |
 
-### 11.2 Remaining authorization verification
+### 11.2 Historical authorization gaps (2026-12-11)
 
 - Integrate shared application scope with scorecard and notes.
 - Verify positive and negative access for their protected endpoints.
@@ -300,5 +310,65 @@ Date: 2026-12-11.
   staff endpoints or mutate official application status.
 - Full backend regression: 114 passed, 9 warnings, 4.81s.
 - Environment: Local Docker and PostgreSQL test database.
-- Evidence reference: EV-12 (pending recording).
-- Integrated build and browser acceptance remain pending.
+- Evidence reference: EV-12 (recorded).
+- Integrated build and browser acceptance were pending at this baseline.
+
+
+### 11.4 Integrated authorization verification
+
+Date: 2026-12-14.
+
+Integrated backend branch: codex/pa5-backend.
+Reference production-code commit: b9d8a0a.
+
+- Shared application scope is used by Notes and Scorecard APIs.
+- Recruiter can read and create internal notes.
+- Hiring Managers cannot read or create internal notes.
+- Hiring Managers can read their own scorecards and submit
+  scorecards only within their authorized application scope.
+- Scorecard submission does not change official status/history.
+- Fresh database migration and API readiness passed (EV25).
+- Integrated backend regression: 141 passed, 10 warnings,
+  6.96s (EV26).
+
+Additional QA branch: feature/gman-pa5-qa-regression.
+Test-only commit: 887f1b0.
+
+| Additional verification | Result |
+|---|---|
+| Anonymous Notes/Scorecard access | Pass |
+| Expired session Notes/Scorecard access | Pass |
+| HM reads scorecards for non-Shortlisted application | Pass |
+| HM reads scorecards for unassigned job | Pass |
+| Missing CSRF token | Pass |
+| Invalid CSRF token | Pass |
+| Scorecard access revoked after reassignment | Pass |
+| Scorecard access revoked after Hired transition | Pass |
+| Scorecard access revoked after Rejected transition | Pass |
+| Candidate tracking token cannot access reviews | Pass |
+
+Additional authorization tests: 10 passed.
+Full regression with additional tests: 151 passed,
+10 warnings, 5.12s.
+
+Environment: Isolated local Docker/PostgreSQL regression.
+Evidence: Recorded in the shared evidence spreadsheet.
+Production code changes: None in the additional QA commit.
+Handoff: Nguyen Cao Triet notified on 2026-12-14.
+
+### 11.5 Remaining integration and acceptance verification
+
+- Integrate the additional QA commit into the shared build.
+- Confirm the final backend/frontend integration commit.
+- Verify frontend PR #24 and #25 against the shared real API.
+- Obtain browser scripts and results for UC-04 and UC-07.
+- Confirm verification owners and remaining FR/NFR coverage.
+- Repeat regression and smoke testing on the release build.
+- Verify upgrade from an existing database where applicable.
+- Review PA4 exit criteria using formal TC-01-25 results.
+
+The regression results above do not constitute formal
+acceptance of all TC-01-25 cases.
+
+The PA5 Testing report must distinguish automated backend
+test counts from formal test case execution results.
