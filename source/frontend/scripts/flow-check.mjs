@@ -633,6 +633,98 @@ try {
     await assertPublishCalls(1);
   });
 
+  await check('product close job: cancel keeps Published and duplicate confirmation closes once across public and staff pages', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-FE');
+    const close = page.getByRole('button', { name: 'Close job', exact: true });
+    await close.waitFor();
+    await page.evaluate(() => { window.__MINITA_MOCK_CALLS__ = {}; });
+    const dialog = page.getByRole('dialog', { name: 'Close this job?' });
+    await close.click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByText('Published', { exact: true }).waitFor();
+    assert(await page.evaluate(() => window.__MINITA_MOCK_CALLS__.close ?? 0) === 0, 'Cancel sent a close request');
+
+    await page.evaluate(() => { window.__MINITA_MOCK_DELAY_MS__ = 300; });
+    await close.click();
+    await dialog.getByRole('button', { name: 'Confirm close' }).evaluate((button) => {
+      button.click();
+      button.click();
+    });
+    await page.getByText('Job closed. The public job page no longer accepts applications.').waitFor();
+    assert(await page.evaluate(() => window.__MINITA_MOCK_CALLS__.close) === 1, 'duplicate confirmation must send one close request');
+    await page.getByText('Closed', { exact: true }).waitFor();
+    assert(await close.count() === 0, 'Closed job still exposes the close action');
+
+    await page.getByRole('link', { name: 'Open public page' }).click();
+    await page.getByText('This job is closed', { exact: true }).waitFor();
+    assert(await page.getByRole('button', { name: 'Applications closed' }).isDisabled(), 'Closed public job should not accept applications');
+    assert(await page.getByRole('link', { name: 'Apply for this job' }).count() === 0, 'Closed public job still exposes an Apply link');
+    await spaGo('/jobs');
+    const row = page.getByRole('row').filter({ hasText: 'Software Engineer (Frontend)' });
+    await row.getByText('Closed', { exact: true }).waitFor();
+    await spaGo('/jobs/JOB-FE');
+    await page.getByText('Closed', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Open public page' }).waitFor();
+  });
+
+  await check('product close job: 409 reloads the authoritative job and removes the stale close action', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-FE');
+    const close = page.getByRole('button', { name: 'Close job', exact: true });
+    await close.waitFor();
+    await page.evaluate(() => {
+      window.__MINITA_MOCK_CALLS__ = {};
+      window.__MINITA_MOCK_CLOSE_CONFLICT__ = true;
+    });
+    await close.click();
+    const dialog = page.getByRole('dialog', { name: 'Close this job?' });
+    await dialog.getByRole('button', { name: 'Confirm close' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByRole('alert').filter({ hasText: 'The job was already closed by another request.' }).waitFor();
+    await page.getByText('Closed', { exact: true }).waitFor();
+    const calls = await page.evaluate(() => window.__MINITA_MOCK_CALLS__);
+    assert(calls.close === 1 && calls.get === 1, 'a close conflict must reload the job without retrying the mutation');
+    assert(await close.count() === 0, 'refreshed Closed job must stop offering close');
+    assert(await page.getByText('Job closed. The public job page no longer accepts applications.').count() === 0, 'a 409 must not display a success notice');
+  });
+
+  await check('product close job: a form opened before closure handles JOB_CLOSED from shared mock state', async () => {
+    const staleContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const stalePage = await staleContext.newPage();
+    const go = (path) => stalePage.evaluate((url) => {
+      window.history.pushState({}, '', url);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, path);
+    try {
+      await stalePage.goto(`${baseUrl}/login`);
+      await stalePage.getByLabel('Work email').fill('maya.chen@example.com');
+      await stalePage.getByLabel('Password').fill('secret-demo');
+      await stalePage.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await stalePage.waitForURL('**/dashboard');
+      await go('/jobs/JOB-FE');
+      await stalePage.getByRole('button', { name: 'Close job', exact: true }).click();
+      await stalePage.clock.install();
+      await stalePage.evaluate(() => {
+        window.__MINITA_MOCK_CALLS__ = {};
+        window.__MINITA_MOCK_DELAY_MS__ = 60_000;
+      });
+      await stalePage.getByRole('button', { name: 'Confirm close' }).click();
+      await stalePage.waitForFunction(() => window.__MINITA_MOCK_CALLS__?.close === 1);
+      await go(productApplicationPath);
+      await fillProductApplication(stalePage);
+      await stalePage.clock.fastForward(60_000);
+      await stalePage.getByRole('button', { name: 'Submit application' }).click();
+      await stalePage.getByText('Applications are closed', { exact: true }).waitFor();
+      await stalePage.getByRole('status').filter({ hasText: 'This job no longer accepts applications.' }).waitFor();
+      assert(new URL(stalePage.url()).pathname === productApplicationPath, 'closed job submission must not navigate to a receipt');
+      assert(await stalePage.getByRole('button', { name: 'Submit application' }).count() === 0, 'closed form still exposes Submit');
+    } finally {
+      await staleContext.close();
+    }
+  });
+
   await check('product publication: Hiring Manager cannot access the Recruiter publish action', async () => {
     await open('/jobs/JOB-PD');
     await page.waitForURL('**/login');

@@ -20,6 +20,7 @@ declare global {
     __MINITA_MOCK_CALLS__?: Record<string, number>;
     __MINITA_MOCK_FAILURES__?: Record<string, string>;
     __MINITA_MOCK_PUBLISH_CONFLICT__?: Partial<Pick<JobResponse, 'status' | 'rubric'>>;
+    __MINITA_MOCK_CLOSE_CONFLICT__?: boolean;
   }
 }
 
@@ -66,7 +67,7 @@ function fixtureJob(jobId: string): JobResponse {
       return manager ? [structuredClone(manager)] : [];
     }),
     screeningQuestions: (rubricFixture?.questions ?? []).map((question, index) => ({
-      id: `mock-question-${jobId}-${index + 1}`, prompt: question.prompt, isRequired: true, displayOrder: index + 1,
+      id: question.id, prompt: question.prompt, isRequired: true, displayOrder: index + 1,
     })),
     // Create a contract-shaped, job-owned mock rubric. Legacy group weights include a
     // screening-response score group that the backend contract does not support.
@@ -171,7 +172,29 @@ export const mockJobsApi = {
     return { id: updated.id, slug: updated.slug, status: 'Published', publicUrl: `/jobs/${updated.slug}`, publishedAt };
   },
 
-  async getPublicJob(slug: string): Promise<PublicJobResponse> {
+  async close(jobId: string): Promise<JobResponse> {
+    await waitForMockResponse('close');
+    const { user } = await mockAuthApi.getSession();
+    if (user.role !== 'Recruiter') {
+      throw new ApiError(403, { code: 'FORBIDDEN', message: 'Only Recruiters can close jobs.' });
+    }
+
+    const current = getRecord(jobId);
+    if (current.status !== 'Published') {
+      throw new ApiError(409, { code: 'CONFLICT', message: 'Only Published jobs can be closed.' });
+    }
+
+    const closed = updatedCopy({ ...current, status: 'Closed' });
+    records = records.map((job) => job.id === jobId ? closed : job);
+    if (window.__MINITA_MOCK_CLOSE_CONFLICT__) {
+      // Simulate another request closing this job first.
+      delete window.__MINITA_MOCK_CLOSE_CONFLICT__;
+      throw new ApiError(409, { code: 'CONFLICT', message: 'The job was already closed by another request.' });
+    }
+    return structuredClone(closed);
+  },
+
+  getPublicJob(slug: string): PublicJobResponse {
     const job = records.find((record) => record.slug === slug);
     if (!job || (job.status !== 'Published' && job.status !== 'Closed')) {
       throw new ApiError(404, { code: 'JOB_NOT_FOUND', message: 'Public job was not found.' });
