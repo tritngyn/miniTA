@@ -10,6 +10,11 @@ Introduction to Software Engineering project — **Mini Talent Assessment** is a
 - `pa/` — Hồ sơ các mốc PA0–PA5
 - `docker-compose.yml` — PostgreSQL + FastAPI API cho môi trường local
 
+## Staging miniTA
+
+Xem [hướng dẫn staging và cấu hình Gemini](docs/staging.md) để diễn tập trên
+máy hiện tại hoặc dùng chung bộ Compose khi cần deploy HTTPS.
+
 ## Chạy local với Docker Compose
 
 1. Tạo file `.env` từ mẫu:
@@ -38,13 +43,25 @@ docker compose exec api python -m app.seed
 - OpenAPI: `http://localhost:8000/openapi.json`
 - Public job mẫu: `GET http://localhost:8000/api/public/jobs/backend-engineer-2026`
 
-5. Chạy smoke test (trên DB đang chạy):
+5. Chạy test trên PostgreSQL dành riêng cho test, trước khi khởi động worker matching:
 
 ```bash
-docker compose exec api pytest
+docker compose run --rm --no-deps -v "./source/backend/tests:/app/tests:ro" api pytest
 ```
 
-6. Reset dữ liệu local (xóa volume PostgreSQL và dựng lại):
+6. Khởi động worker matching trên môi trường dùng thử:
+
+```bash
+docker compose up -d matching
+```
+
+Xem [contract backend PA5](docs/pa5-backend-contract.md) để nối Close Job, AI Rubric,
+Matching, Notes, Scorecard và Dashboard. Để bật AI Rubric, cấu hình
+`AI_RUBRIC_URL`, `AI_RUBRIC_MODEL` và `AI_RUBRIC_API_KEY` nếu provider yêu cầu
+xác thực. URL trỏ tới endpoint Chat Completions hỗ trợ JSON mode. Có thể bỏ trống
+cấu hình AI trong môi trường dùng rubric thủ công.
+
+7. Reset dữ liệu local (xóa volume PostgreSQL và dựng lại):
 
 ```bash
 docker compose down -v
@@ -90,8 +107,9 @@ Use a reference from a submission with queued Email work. Omitting `--reference`
 processes the oldest available queued email. Open the local Mailpit inbox at
 http://localhost:8025 and open the tracking link in the captured message.
 The worker command processes one item per invocation. `TRACKING_PAGE_URL`
-defaults to the local API landing page and can point to the Candidate frontend
-when its fragment-based tracking page is connected.
+defaults to the local API landing page. To open the real frontend from Mailpit,
+set `TRACKING_PAGE_URL=http://localhost:5173/candidate/tracking` in `.env`
+and recreate the API container before sending the email.
 
 To simulate SMTP failure, use a separate queued reference and an unreachable port:
 
