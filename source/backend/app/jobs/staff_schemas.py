@@ -1,8 +1,8 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 
 class ScreeningQuestionIn(BaseModel):
@@ -27,6 +27,9 @@ class ScreeningQuestionOut(BaseModel):
     display_order: int = Field(serialization_alias="displayOrder")
 
 
+CriterionAlias = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 class RubricCriterionIn(BaseModel):
     """Input schema for a manual rubric criterion."""
 
@@ -39,6 +42,7 @@ class RubricCriterionIn(BaseModel):
     )
     weight: Decimal = Field(gt=Decimal("0"), max_digits=5, decimal_places=2)
     min_months: int | None = Field(default=None, ge=1, alias="minMonths")
+    aliases: list[CriterionAlias] = Field(default_factory=list, max_length=12)
     display_order: int = Field(default=1, ge=1, alias="displayOrder")
 
     @model_validator(mode="after")
@@ -60,6 +64,7 @@ class RubricCriterionOut(BaseModel):
     criterion_type: str = Field(serialization_alias="criterionType")
     weight: str
     min_months: int | None = Field(serialization_alias="minMonths")
+    aliases: list[str] = Field(default_factory=list)
     display_order: int = Field(serialization_alias="displayOrder")
 
 
@@ -78,6 +83,16 @@ class RubricUpdateIn(BaseModel):
     """Payload for replacing criteria on a Draft job's rubric."""
 
     criteria: list[RubricCriterionIn] = Field(min_length=1)
+
+
+class AiRubricCriterion(RubricCriterionIn):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    id: None = Field(default=None, exclude=True)
+
+
+class AiRubricDraftOut(BaseModel):
+    status: Literal["Draft"] = "Draft"
+    criteria: list[AiRubricCriterion] = Field(min_length=1, max_length=30)
 
 
 class JobCreateIn(BaseModel):

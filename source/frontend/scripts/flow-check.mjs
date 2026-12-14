@@ -11,7 +11,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { magicLinkState } from '../src/data/fixtures.ts';
+import { jobs as fixtureJobs, magicLinkState } from '../src/data/fixtures.ts';
 import { dashboardFixture } from '../src/api/mockDashboard.ts';
 import { summarizeDashboard } from '../src/data/dashboardMetrics.ts';
 
@@ -371,6 +371,13 @@ async function openApprovedDraft() {
   await page.getByRole('link', { name: 'Back to job' }).click();
 }
 
+async function rubricMutationCounts() {
+  return page.evaluate(() => ({
+    saves: window.__MINITA_MOCK_CALLS__?.updateRubric ?? 0,
+    approvals: window.__MINITA_MOCK_CALLS__?.approveRubric ?? 0,
+  }));
+}
+
 async function submitPublishConflict(refreshedJob, refreshFails = false) {
   await openApprovedDraft();
   await page.getByRole('button', { name: 'Publish job' }).click();
@@ -695,6 +702,98 @@ try {
     await assertPublishCalls(1);
   });
 
+  await check('product close job: cancel keeps Published and duplicate confirmation closes once across public and staff pages', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-FE');
+    const close = page.getByRole('button', { name: 'Close job', exact: true });
+    await close.waitFor();
+    await page.evaluate(() => { window.__MINITA_MOCK_CALLS__ = {}; });
+    const dialog = page.getByRole('dialog', { name: 'Close this job?' });
+    await close.click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByText('Published', { exact: true }).waitFor();
+    assert(await page.evaluate(() => window.__MINITA_MOCK_CALLS__.close ?? 0) === 0, 'Cancel sent a close request');
+
+    await page.evaluate(() => { window.__MINITA_MOCK_DELAY_MS__ = 300; });
+    await close.click();
+    await dialog.getByRole('button', { name: 'Confirm close' }).evaluate((button) => {
+      button.click();
+      button.click();
+    });
+    await page.getByText('Job closed. The public job page no longer accepts applications.').waitFor();
+    assert(await page.evaluate(() => window.__MINITA_MOCK_CALLS__.close) === 1, 'duplicate confirmation must send one close request');
+    await page.getByText('Closed', { exact: true }).waitFor();
+    assert(await close.count() === 0, 'Closed job still exposes the close action');
+
+    await page.getByRole('link', { name: 'Open public page' }).click();
+    await page.getByText('This job is closed', { exact: true }).waitFor();
+    assert(await page.getByRole('button', { name: 'Applications closed' }).isDisabled(), 'Closed public job should not accept applications');
+    assert(await page.getByRole('link', { name: 'Apply for this job' }).count() === 0, 'Closed public job still exposes an Apply link');
+    await spaGo('/jobs');
+    const row = page.getByRole('row').filter({ hasText: 'Software Engineer (Frontend)' });
+    await row.getByText('Closed', { exact: true }).waitFor();
+    await spaGo('/jobs/JOB-FE');
+    await page.getByText('Closed', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Open public page' }).waitFor();
+  });
+
+  await check('product close job: 409 reloads the authoritative job and removes the stale close action', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-FE');
+    const close = page.getByRole('button', { name: 'Close job', exact: true });
+    await close.waitFor();
+    await page.evaluate(() => {
+      window.__MINITA_MOCK_CALLS__ = {};
+      window.__MINITA_MOCK_CLOSE_CONFLICT__ = true;
+    });
+    await close.click();
+    const dialog = page.getByRole('dialog', { name: 'Close this job?' });
+    await dialog.getByRole('button', { name: 'Confirm close' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByRole('alert').filter({ hasText: 'The job was already closed by another request.' }).waitFor();
+    await page.getByText('Closed', { exact: true }).waitFor();
+    const calls = await page.evaluate(() => window.__MINITA_MOCK_CALLS__);
+    assert(calls.close === 1 && calls.get === 1, 'a close conflict must reload the job without retrying the mutation');
+    assert(await close.count() === 0, 'refreshed Closed job must stop offering close');
+    assert(await page.getByText('Job closed. The public job page no longer accepts applications.').count() === 0, 'a 409 must not display a success notice');
+  });
+
+  await check('product close job: a form opened before closure handles JOB_CLOSED from shared mock state', async () => {
+    const staleContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const stalePage = await staleContext.newPage();
+    const go = (path) => stalePage.evaluate((url) => {
+      window.history.pushState({}, '', url);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, path);
+    try {
+      await stalePage.goto(`${baseUrl}/login`);
+      await stalePage.getByLabel('Work email').fill('maya.chen@example.com');
+      await stalePage.getByLabel('Password').fill('secret-demo');
+      await stalePage.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await stalePage.waitForURL('**/dashboard');
+      await go('/jobs/JOB-FE');
+      await stalePage.getByRole('button', { name: 'Close job', exact: true }).click();
+      await stalePage.clock.install();
+      await stalePage.evaluate(() => {
+        window.__MINITA_MOCK_CALLS__ = {};
+        window.__MINITA_MOCK_DELAY_MS__ = 60_000;
+      });
+      await stalePage.getByRole('button', { name: 'Confirm close' }).click();
+      await stalePage.waitForFunction(() => window.__MINITA_MOCK_CALLS__?.close === 1);
+      await go(productApplicationPath);
+      await fillProductApplication(stalePage);
+      await stalePage.clock.fastForward(60_000);
+      await stalePage.getByRole('button', { name: 'Submit application' }).click();
+      await stalePage.getByText('Applications are closed', { exact: true }).waitFor();
+      await stalePage.getByRole('status').filter({ hasText: 'This job no longer accepts applications.' }).waitFor();
+      assert(new URL(stalePage.url()).pathname === productApplicationPath, 'closed job submission must not navigate to a receipt');
+      assert(await stalePage.getByRole('button', { name: 'Submit application' }).count() === 0, 'closed form still exposes Submit');
+    } finally {
+      await staleContext.close();
+    }
+  });
+
   await check('product publication: Hiring Manager cannot access the Recruiter publish action', async () => {
     await open('/jobs/JOB-PD');
     await page.waitForURL('**/login');
@@ -754,6 +853,159 @@ try {
     await productLogin();
     await spaGo('/jobs/JOB-PD/rubric?state=error');
     await page.getByText('Correct invalid weights and make the total exactly 100% before approval.').waitFor();
+  });
+
+  await check('product AI rubric: job JD and unsaved proposal lead to an explicit save and separate approval', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-PD');
+    await page.evaluate(() => { window.__MINITA_MOCK_CALLS__ = {}; });
+    const openAi = page.getByRole('link', { name: 'Draft rubric with AI' });
+    await openAi.click();
+    await page.waitForURL('**/jobs/JOB-PD/rubric/ai');
+    await page.locator('#ai-jd-input').waitFor();
+    assert(await page.locator('#ai-jd-input').inputValue() === fixtureJobs.find(({ id }) => id === 'JOB-PD').description, 'SCR-10 must load the JD of the routed job');
+    await page.getByRole('button', { name: 'Generate draft' }).click();
+    await page.waitForURL('**/jobs/JOB-PD/rubric/ai/review');
+    await page.getByRole('heading', { name: 'Review AI rubric draft' }).waitFor();
+    assert(await page.locator('#criterion-description-0').inputValue() === 'JavaScript', 'first proposed criterion should be JavaScript');
+    assert(await page.locator('#criterion-weight-0').inputValue() === '70', 'JavaScript should have weight 70');
+    assert(await page.locator('#criterion-description-1').inputValue() === 'Frontend experience', 'second proposed criterion should be Frontend experience');
+    assert(await page.locator('#criterion-weight-1').inputValue() === '30', 'Frontend experience should have weight 30');
+    assert(await page.locator('#criterion-months-1').inputValue() === '36', 'Frontend experience should require 36 months');
+    await page.getByText('No rubric saved', { exact: true }).waitFor();
+    assert(await page.getByRole('button', { name: 'Approve rubric', exact: true }).isDisabled(), 'an unsaved proposal must block approval');
+    await page.locator('#criterion-months-1').fill('42');
+    const beforeSaving = await rubricMutationCounts();
+    assert(beforeSaving.saves === 0 && beforeSaving.approvals === 0, 'Generate, Review and editing must not mutate the rubric');
+
+    const save = page.getByRole('button', { name: 'Save rubric draft' });
+    await page.locator('#criterion-weight-1').fill('0');
+    assert(await save.isDisabled(), 'zero weight must block saving');
+    await page.locator('#criterion-weight-1').fill('29');
+    await save.click();
+    await page.getByText('Rubric draft saved.', { exact: false }).waitFor();
+    const approve = page.getByRole('button', { name: 'Approve rubric', exact: true });
+    assert(await approve.isDisabled(), 'a saved rubric with a total of 99% must block approval');
+    await page.locator('#criterion-weight-1').fill('30');
+    assert(await approve.isDisabled(), 'approval must wait for the corrected weights to be saved');
+    await save.click();
+    await page.waitForFunction(() => window.__MINITA_MOCK_CALLS__?.updateRubric === 2);
+    await page.getByText('Rubric draft saved.', { exact: false }).waitFor();
+    const afterSaving = await rubricMutationCounts();
+    assert(afterSaving.saves === 2 && afterSaving.approvals === 0, 'saving a draft must not approve it');
+    await approve.click();
+    await page.getByText('Rubric approved.', { exact: true }).waitFor();
+    const afterApproval = await rubricMutationCounts();
+    assert(afterApproval.saves === 2 && afterApproval.approvals === 1, 'only the explicit Approve action may approve the rubric');
+    await spaGo('/jobs/JOB-PD/rubric');
+    await page.getByRole('heading', { name: 'Manual rubric builder' }).waitFor();
+    assert(await page.locator('#criterion-months-1').inputValue() === '42', 'the manual editor must show the saved change for the same job');
+    await page.getByRole('button', { name: 'Approved', exact: true }).waitFor();
+  });
+
+  for (const [scenario, message] of [
+    ['invalid', 'The AI response did not match the required rubric format.'],
+    ['timeout', 'The assistant did not respond (timeout after 10 seconds).'],
+  ]) {
+    await check(`product AI rubric: ${scenario} stays on SCR-10 and can open the same job in the manual editor`, async () => {
+      await productLogin();
+      await spaGo(`/jobs/JOB-PD/rubric/ai?state=${scenario}`);
+      await page.locator('#ai-jd-input').waitFor();
+      await page.evaluate(() => { window.__MINITA_MOCK_CALLS__ = {}; });
+      const started = Date.now();
+      await page.getByRole('button', { name: 'Generate draft' }).click();
+      if (scenario === 'timeout') await page.getByRole('button', { name: 'Generating draft…' }).waitFor();
+      await page.getByRole('alert').filter({ hasText: message }).waitFor({ timeout: 15000 });
+      if (scenario === 'timeout') assert(Date.now() - started >= 10000, 'timeout must wait for 10 seconds');
+      assert(new URL(page.url()).pathname === '/jobs/JOB-PD/rubric/ai', 'failed generation must not open Review');
+      await page.getByRole('link', { name: 'Create manually' }).click();
+      await page.waitForURL('**/jobs/JOB-PD/rubric');
+      await page.getByRole('heading', { name: 'Manual rubric builder' }).waitFor();
+      await page.getByText('No rubric saved', { exact: true }).waitFor();
+      const calls = await rubricMutationCounts();
+      assert(calls.saves === 0 && calls.approvals === 0, 'failed generation and switching to manual must not mutate the rubric');
+    });
+  }
+
+  await check('product AI rubric: Published and Closed jobs cannot generate a draft', async () => {
+    await productLogin();
+    for (const jobId of ['JOB-UIX', 'JOB-PMM']) {
+      await spaGo(`/jobs/${jobId}`);
+      await page.getByRole('heading', { name: 'Job description' }).waitFor();
+      assert(await page.getByRole('link', { name: 'Draft rubric with AI' }).count() === 0, 'read-only jobs should hide AI entry');
+      await spaGo(`/jobs/${jobId}/rubric/ai`);
+      await page.getByText('Rubrics are read-only after publication or closure.').waitFor();
+      assert(await page.getByRole('button', { name: 'Generate draft' }).count() === 0, 'direct AI links should block generation for read-only jobs');
+    }
+  });
+
+  await check('product AI rubric: real mode has a manual fallback, with separate CSRF-protected save and approval', async () => {
+    const realBaseUrl = 'http://127.0.0.1:4177';
+    const realServer = spawn(process.execPath, [viteBin, '--host', '127.0.0.1', '--port', '4177', '--strictPort'], {
+      cwd: appRoot, stdio: 'ignore', env: { ...process.env, VITE_API_MODE: 'real' },
+    });
+    const realContext = await browser.newContext();
+    try {
+      await waitForServer(realBaseUrl);
+      const realPage = await realContext.newPage();
+      const path = '/jobs/job-ai-real/rubric';
+      let job = { id: 'job-ai-real', title: 'Synthetic AI Rubric Job', status: 'Draft', description: 'Synthetic job description.', screeningQuestions: [], rubric: null };
+      const writes = [];
+      const unexpected = [];
+      await realPage.route((url) => url.origin === realBaseUrl && url.pathname.startsWith('/api/'), async (route) => {
+        const request = route.request();
+        const pathname = new URL(request.url()).pathname;
+        const method = request.method();
+        if (pathname === '/api/auth/session' && method === 'GET') {
+          await route.fulfill({ json: { user: { id: 'test-recruiter', name: 'Test Recruiter', email: 'recruiter@example.test', role: 'Recruiter' }, csrfToken: 'rubric-csrf-fixture' } });
+          return;
+        }
+        if (pathname === '/api/jobs/job-ai-real' && method === 'GET') {
+          await route.fulfill({ json: job });
+          return;
+        }
+        if (pathname === `/api${path}` && method === 'PUT') {
+          const body = request.postDataJSON();
+          writes.push({ method, pathname, body, csrf: request.headers()['x-csrf-token'] });
+          job = { ...job, rubric: { id: 'rubric-test', approvedAt: null, status: 'Draft', criteria: body.criteria.map((criterion) => ({ ...criterion, id: 'criterion-test', minMonths: null })) } };
+          await route.fulfill({ json: job });
+          return;
+        }
+        if (pathname === `/api${path}/approve` && method === 'POST') {
+          writes.push({ method, pathname, csrf: request.headers()['x-csrf-token'] });
+          job = { ...job, rubric: { ...job.rubric, status: 'Approved' } };
+          await route.fulfill({ json: job });
+          return;
+        }
+        unexpected.push(`${method} ${pathname}`);
+        await route.abort();
+      });
+      await realPage.goto(`${realBaseUrl}${path}/ai`);
+      await realPage.getByText('AI rubric generation is not available yet.').waitFor();
+      await realPage.locator('#ai-jd-input').waitFor();
+      assert(await realPage.locator('#ai-jd-input').inputValue() === job.description, 'real mode should read the routed JD');
+      assert(await realPage.getByRole('button', { name: 'Generate draft' }).count() === 0, 'real mode must not offer fake AI generation');
+      await realPage.goto(`${realBaseUrl}${path}/ai/review`);
+      await realPage.getByText('AI rubric generation is not available yet.').waitFor();
+      await realPage.getByRole('link', { name: 'Create manually' }).click();
+      await realPage.waitForURL(`${realBaseUrl}${path}`);
+      await realPage.getByRole('button', { name: 'Add criterion' }).click();
+      await realPage.locator('#criterion-description-0').fill('Manual JavaScript');
+      await realPage.locator('#criterion-weight-0').fill('100');
+      assert(writes.length === 0, 'real AI pages and unsaved edits must not write a rubric');
+      await realPage.getByRole('button', { name: 'Save rubric draft' }).click();
+      await realPage.getByText('Rubric draft saved.', { exact: false }).waitFor();
+      const expectedBody = { criteria: [{ name: 'Manual JavaScript', criterionType: 'required_skill', weight: '100', displayOrder: 1 }] };
+      assert(writes.length === 1 && writes[0].method === 'PUT' && writes[0].pathname === `/api${path}` && JSON.stringify(writes[0].body) === JSON.stringify(expectedBody), 'Save must PUT only criteria for this job');
+      await realPage.getByRole('button', { name: 'Approve rubric', exact: true }).click();
+      await realPage.getByText('Rubric approved.', { exact: true }).waitFor();
+      assert(writes.length === 2 && writes[1].method === 'POST' && writes[1].pathname === `/api${path}/approve`, 'Approve must send a separate POST for this job');
+      assert(writes.every(({ csrf }) => csrf === 'rubric-csrf-fixture'), 'both writes must use the CSRF token from the session');
+      assert(unexpected.length === 0, `unexpected real-mode API requests: ${unexpected.join(', ')}`);
+    } finally {
+      await realContext.close();
+      realServer.kill();
+    }
   });
 
   await check('product rubric: approved Draft edits reset to Draft and require re-approval', async () => {
@@ -1426,7 +1678,9 @@ try {
     await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
     await page.getByText('0%', { exact: true }).waitFor();
     await page.getByText('Synthetic answer about frontend experience.').first().waitFor();
-    assert(await page.getByRole('link', { name: /notes|scorecard|status/i }).count() === 0, 'product detail exposes unfinished mutation/navigation');
+    await page.getByRole('link', { name: 'Internal notes' }).waitFor();
+    await page.getByRole('link', { name: 'Human scorecard' }).waitFor();
+    assert(await page.getByRole('link', { name: /update status/i }).count() === 0, 'product detail exposes an unfinished status mutation');
     await spaGo('/applicants/APP-DEMO-002');
     await page.getByText('Matching is pending').waitFor();
     await spaGo('/applicants/APP-DEMO-004');
@@ -1441,6 +1695,120 @@ try {
     await productLogin('marco.silva@example.com');
     await spaGo('/applicants/APP-DEMO-002');
     await page.getByRole('heading', { name: 'Applicant access denied' }).waitFor();
+  });
+
+  await check('applicant notes: Recruiter can read and add a note only to the selected applicant', async () => {
+    await productLogin();
+    await spaGo('/applicants/APP-DEMO-001');
+    await page.getByRole('link', { name: 'Internal notes' }).click();
+    await page.waitForURL('**/applicants/APP-DEMO-001/notes');
+    await page.getByText('Synthetic note: confirm availability at the next interview.').waitFor();
+    const text = 'Schedule a mock interview next week.';
+    const note = page.getByRole('textbox', { name: 'Note', exact: false });
+    const add = page.getByRole('button', { name: 'Add note' });
+    await note.fill('   ');
+    assert(await add.isDisabled(), 'blank notes must not be saved');
+    await note.fill(`  ${text}  `);
+    await add.click();
+    await page.getByText('Note saved. The official status is unchanged.').waitFor();
+    await page.getByText(text, { exact: true }).waitFor();
+    await page.getByText('Shortlisted', { exact: true }).waitFor();
+
+    await spaGo('/applicants/APP-DEMO-002/notes');
+    await page.getByRole('heading', { name: 'Morgan Sample' }).waitFor();
+    await page.getByText('No notes yet.', { exact: false }).waitFor();
+    assert(await page.getByText(text, { exact: true }).count() === 0, 'note leaked into another applicant');
+    await spaGo('/applicants/APP-DEMO-001/notes');
+    await page.getByText(text, { exact: true }).waitFor();
+  });
+
+  async function rateProductScorecard() {
+    const ratings = [
+      ['Communication & Clarity', 1],
+      ['Craft & Quality', 5],
+      ['Collaboration', 3],
+      ['Ownership & Initiative', 4],
+    ];
+    for (const [criterion, value] of ratings) {
+      const radios = page.getByRole('group', { name: criterion, exact: true }).getByRole('radio');
+      await radios.first().waitFor();
+      assert(await radios.count() === 5, `${criterion} should offer five ratings`);
+      await radios.nth(value - 1).check();
+    }
+  }
+
+  await check('applicant scorecard: Recruiter can save ratings with optional comments and recommendation', async () => {
+    await productLogin();
+    await spaGo('/applicants/APP-DEMO-001');
+    await page.getByRole('link', { name: 'Human scorecard' }).click();
+    await page.waitForURL('**/applicants/APP-DEMO-001/scorecard');
+    const save = page.getByRole('button', { name: 'Save scorecard' });
+    await save.click();
+    await page.getByText('Rate 4 more criteria', { exact: true }).waitFor();
+    await rateProductScorecard();
+    await save.click();
+    await page.getByText('Scorecard saved. The application status is unchanged.').waitFor();
+    await page.getByText('Shortlisted', { exact: true }).waitFor();
+    const comments = page.getByRole('textbox', { name: 'Supporting comments (optional)' });
+    const recommendation = page.getByRole('combobox', { name: 'Recommendation (optional)' });
+    await comments.fill('Recruiter mock comments.');
+    await recommendation.click();
+    await page.getByRole('option', { name: 'Need Discussion' }).click();
+    await save.click();
+    await page.getByRole('link', { name: 'Back to applicant' }).click();
+    await page.getByRole('link', { name: 'Human scorecard' }).click();
+    await page.getByText(/Last saved/).waitFor();
+    assert(await comments.inputValue() === 'Recruiter mock comments.', 'optional comments were not saved');
+    await recommendation.filter({ hasText: 'Need Discussion' }).waitFor();
+    assert(await page.getByRole('radio', { name: '1 Needs improvement' }).first().isChecked(), 'rating did not survive reopening');
+  });
+
+  await check('applicant scorecard: Hiring Manager needs an assigned Shortlisted applicant, comments and one recommendation', async () => {
+    await productLogin('marco.silva@example.com');
+    for (const applicationId of ['APP-DEMO-002', 'APP-DEMO-004']) {
+      await spaGo(`/hiring-manager/applicants/${applicationId}/scorecard`);
+      await page.getByRole('heading', { name: 'Applicant access denied' }).waitFor();
+      assert(await page.getByRole('button', { name: 'Save scorecard' }).count() === 0, 'out-of-scope scorecard can be edited');
+    }
+    await spaGo('/applicants/APP-DEMO-001/notes');
+    await page.waitForURL('**/access-denied');
+    await spaGo('/applicants/APP-DEMO-001');
+    await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
+    assert(await page.getByRole('link', { name: 'Internal notes' }).count() === 0, 'Hiring Manager sees the notes link');
+    await page.getByRole('link', { name: 'Human scorecard' }).click();
+    await page.waitForURL('**/hiring-manager/applicants/APP-DEMO-001/scorecard');
+    await rateProductScorecard();
+    const save = page.getByRole('button', { name: 'Save scorecard' });
+    const comments = page.getByRole('textbox', { name: 'Supporting comments' });
+    await comments.fill('   ');
+    await save.click();
+    const summary = page.getByText('Complete the required fields', { exact: true }).locator('..');
+    await summary.getByText('Enter supporting comments.').waitFor();
+    await summary.getByText('Choose one recommendation.').waitFor();
+    await comments.fill('Hiring Manager mock comments.');
+    await save.click();
+    await summary.getByText('Choose one recommendation.').waitFor();
+    await page.getByRole('combobox', { name: 'Recommendation' }).click();
+    await page.getByRole('option', { name: 'Recommend Hire' }).click();
+    await save.click();
+    await page.getByText('Scorecard saved. The application status is unchanged.').waitFor();
+    await page.getByText('Shortlisted', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Back to applicant' }).click();
+    await page.getByRole('link', { name: 'Human scorecard' }).click();
+    await page.getByText(/Last saved/).waitFor();
+    assert(await comments.inputValue() === 'Hiring Manager mock comments.', 'Hiring Manager comments were not saved');
+    await page.getByRole('combobox', { name: 'Recommendation' }).filter({ hasText: 'Recommend Hire' }).waitFor();
+
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/login');
+    await fillByLabel('Work email', 'maya.chen@example.com');
+    await fillByLabel('Password', 'secret-demo');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/dashboard');
+    await spaGo('/applicants/APP-DEMO-001/scorecard');
+    await page.getByText('Not saved yet', { exact: true }).waitFor();
+    assert(await page.getByRole('textbox', { name: 'Supporting comments (optional)' }).inputValue() === '', 'Hiring Manager scorecard leaked to Recruiter');
+    await page.getByText('Shortlisted', { exact: true }).waitFor();
   });
 
   await check('applicant detail: private synthetic CV can be viewed and downloaded', async () => {
@@ -1458,7 +1826,7 @@ try {
     await page.getByText('Synthetic CV missing.').waitFor();
   });
 
-  await check('applicant API: real mode verifies filters, matching states, staff scope and private CV through interception', async () => {
+  await check('applicant API: real mode verifies filters, matching states, staff scope, private CV and pending review APIs through interception', async () => {
     const realBaseUrl = 'http://127.0.0.1:4175';
     realApiServer = spawn(
       process.execPath,
@@ -1479,15 +1847,17 @@ try {
     realPage.setDefaultTimeout(10000);
     const realPageErrors = [];
     realPage.on('pageerror', (error) => realPageErrors.push(String(error)));
-    const captured = { session: [], list: [], detail: [], cv: [] };
+    const captured = { session: [], list: [], detail: [], cv: [], unexpected: [] };
     let sessionRole = 'Recruiter';
     let sessionExpired = false;
     let hmAccessGranted = true;
+    let reviewAccessGranted = true;
     await realContext.addCookies([{ name: 'minita_session', value: 'synthetic-session-cookie', url: realBaseUrl, httpOnly: true, sameSite: 'Lax' }]);
     await realPage.route(/^http:\/\/127\.0\.0\.1:4175\/api\//, async (route) => {
       const request = route.request();
       const headers = await request.allHeaders();
       const url = new URL(request.url());
+      if (request.method() !== 'GET') captured.unexpected.push(`${request.method()} ${url.pathname}`);
       if (url.pathname === '/api/auth/session') {
         captured.session.push({ headers });
         if (sessionExpired) {
@@ -1505,7 +1875,7 @@ try {
         await route.fulfill({ json: { items: [item], total: hiringManager ? 1 : 2, page: Number(url.searchParams.get('page') ?? 1), pageSize: Number(url.searchParams.get('pageSize') ?? 20) } });
       } else if (url.pathname === '/api/applications/APP-REAL-1') {
         captured.detail.push({ url: url.href, headers });
-        await route.fulfill({ json: { id: 'APP-REAL-1', referenceCode: 'APP-REAL-1', fullName: 'Alex Contract', email: 'alex@example.test', phone: '+1 202 555 0140', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer', status: 'Shortlisted', submittedAt: '2026-12-01T10:00:00Z', matchState: 'Completed', matchScore: 0, jobStatus: 'Published', answers: [{ questionId: 'question-1', prompt: 'Describe relevant experience.', answer: 'Synthetic contract answer.' }], cv: { filename: 'synthetic.pdf', sizeBytes: 100, url: '/api/applications/APP-REAL-1/cv' }, rubricId: 'rubric-synthetic', calculatedAt: '2026-12-01T10:00:00Z', evidence: [], permissions: { canViewCv: true, canReadNotes: true, canAddNote: true, canSubmitScorecard: true, canUpdateStatus: true, allowedTransitions: ['Hired', 'Rejected'] } } });
+        await route.fulfill({ json: { id: 'APP-REAL-1', referenceCode: 'APP-REAL-1', fullName: 'Alex Contract', email: 'alex@example.test', phone: '+1 202 555 0140', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer', status: 'Shortlisted', submittedAt: '2026-12-01T10:00:00Z', matchState: 'Completed', matchScore: 0, jobStatus: 'Published', answers: [{ questionId: 'question-1', prompt: 'Describe relevant experience.', answer: 'Synthetic contract answer.' }], cv: { filename: 'synthetic.pdf', sizeBytes: 100, url: '/api/applications/APP-REAL-1/cv' }, rubricId: 'rubric-synthetic', calculatedAt: '2026-12-01T10:00:00Z', evidence: [], permissions: { canViewCv: true, canReadNotes: reviewAccessGranted, canAddNote: reviewAccessGranted, canSubmitScorecard: reviewAccessGranted, canUpdateStatus: true, allowedTransitions: ['Hired', 'Rejected'] } } });
       } else if (url.pathname === '/api/applications/APP-CV-DENIED') {
         captured.detail.push({ url: url.href, headers });
         await route.fulfill({ json: { id: 'APP-CV-DENIED', referenceCode: 'APP-CV-DENIED', fullName: 'Jordan Protected', email: 'jordan@example.test', phone: '+1 202 555 0141', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer', status: 'Shortlisted', submittedAt: '2026-12-01T11:00:00Z', matchState: 'Pending', matchScore: null, jobStatus: 'Published', answers: [], cv: { filename: 'restricted.pdf', sizeBytes: 100, url: '/api/applications/APP-CV-DENIED/cv' }, rubricId: 'rubric-synthetic', calculatedAt: null, evidence: [], permissions: { canViewCv: true, canReadNotes: true, canAddNote: true, canSubmitScorecard: true, canUpdateStatus: true, allowedTransitions: ['Hired', 'Rejected'] } } });
@@ -1531,12 +1901,13 @@ try {
       } else if (url.pathname === '/api/applications/APP-DENIED') {
         await route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: 'Synthetic authorization denial.' }) });
       } else {
+        captured.unexpected.push(url.pathname);
         await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'NOT_FOUND', message: 'Synthetic intercepted route not found.' }) });
       }
     });
 
-    await realPage.goto(`${realBaseUrl}/applicants`, { waitUntil: 'networkidle' });
-    await realPage.waitForFunction(() => document.documentElement.dataset.appReady === 'true', null, { timeout: 8000 }).catch(async () => {
+    await realPage.goto(`${realBaseUrl}/applicants`, { waitUntil: 'commit' });
+    await realPage.waitForFunction(() => document.documentElement.dataset.appReady === 'true', null, { timeout: 20000 }).catch(async () => {
       const diagnostic = await realPage.locator('body').innerText().catch(() => 'no body content');
       throw new Error(`Real-mode app did not mount at ${realPage.url()}: ${diagnostic.slice(0, 180)} ${realPageErrors.join(' | ')}`);
     });
@@ -1584,15 +1955,28 @@ try {
     assert(downloadedPdf.subarray(0, 5).toString() === '%PDF-', 'browser download did not contain the intercepted PDF bytes');
     assert(captured.cv.length === 2 && new URL(captured.cv[1].url).searchParams.get('download') === 'true', 'expected the download=true CV request');
     assert(captured.cv[1].headers.cookie?.includes('minita_session=synthetic-session-cookie'), 'download request must use the server session cookie');
-    await realPage.goto(`${realBaseUrl}/applicants/APP-DENIED`, { waitUntil: 'networkidle' });
+    await realPage.getByRole('link', { name: 'Internal notes' }).click();
+    await realPage.getByText('Internal notes unavailable', { exact: true }).waitFor();
+    assert(await realPage.getByRole('button', { name: 'Add note' }).count() === 0, 'real mode exposes a note form before its API is ready');
+    await realPage.getByRole('link', { name: 'Back to applicant' }).click();
+    await realPage.getByRole('link', { name: 'Human scorecard' }).click();
+    await realPage.getByText('Human scorecard unavailable', { exact: true }).waitFor();
+    assert(await realPage.getByRole('button', { name: 'Save scorecard' }).count() === 0, 'real mode exposes a scorecard form before its API is ready');
+    reviewAccessGranted = false;
+    await realPage.getByRole('link', { name: 'Back to applicant' }).click();
+    await realPage.getByRole('heading', { name: 'Alex Contract' }).waitFor();
+    assert(await realPage.getByRole('link', { name: /internal notes|human scorecard/i }).count() === 0, 'Recruiter review links ignore detail permissions');
+    await realPage.goto(`${realBaseUrl}/applicants/APP-REAL-1/notes`, { waitUntil: 'commit' });
+    await realPage.getByText('Internal notes access denied', { exact: true }).waitFor();
+    await realPage.goto(`${realBaseUrl}/applicants/APP-DENIED`, { waitUntil: 'commit' });
     await realPage.getByRole('heading', { name: 'Applicant access denied' }).waitFor();
-    await realPage.goto(`${realBaseUrl}/applicants/APP-CV-DENIED`, { waitUntil: 'networkidle' });
+    await realPage.goto(`${realBaseUrl}/applicants/APP-CV-DENIED`, { waitUntil: 'commit' });
     await realPage.getByRole('heading', { name: 'Jordan Protected' }).waitFor();
     await realPage.getByText('Matching is pending').waitFor();
     await realPage.getByRole('button', { name: 'View CV' }).click();
     await realPage.getByText('Synthetic CV access denied.').waitFor();
     assert(await realPage.locator('iframe[title="CV preview for Jordan Protected"]').count() === 0, 'a denied CV response must not render protected PDF bytes');
-    await realPage.goto(`${realBaseUrl}/applicants/APP-CV-MISSING`, { waitUntil: 'networkidle' });
+    await realPage.goto(`${realBaseUrl}/applicants/APP-CV-MISSING`, { waitUntil: 'commit' });
     await realPage.getByRole('heading', { name: 'Robin Missing' }).waitFor();
     await realPage.getByText('Matching unavailable').waitFor();
     await realPage.getByRole('button', { name: 'View CV' }).click();
@@ -1600,11 +1984,14 @@ try {
     assert(await realPage.locator('iframe[title="CV preview for Robin Missing"]').count() === 0, 'a missing CV must not render a PDF preview');
 
     sessionRole = 'HiringManager';
-    await realPage.goto(`${realBaseUrl}/applicants`, { waitUntil: 'networkidle' });
+    await realPage.goto(`${realBaseUrl}/applicants`, { waitUntil: 'commit' });
     await realPage.getByText('Sam Scoped', { exact: true }).waitFor();
     await realPage.getByRole('link', { name: 'Open applicant Sam Scoped' }).click();
     await realPage.waitForURL('**/applicants/APP-HM-1');
     await realPage.getByRole('heading', { name: 'Sam Scoped' }).waitFor();
+    assert(await realPage.getByRole('link', { name: 'Internal notes' }).count() === 0, 'real mode shows notes to Hiring Manager');
+    await realPage.getByRole('link', { name: 'Human scorecard' }).click();
+    await realPage.getByText('Human scorecard unavailable', { exact: true }).waitFor();
     hmAccessGranted = false;
     await realPage.evaluate(() => window.dispatchEvent(new Event('focus')));
     await realPage.getByRole('heading', { name: 'Applicant access denied' }).waitFor();
@@ -1614,12 +2001,13 @@ try {
     sessionExpired = true;
     // Reload the protected route so the expired server session is checked before
     // protected data is rendered, independent of tab focus event ordering.
-    await realPage.goto(`${realBaseUrl}/applicants`, { waitUntil: 'networkidle' });
-    await realPage.waitForURL('**/login', { timeout: 3000 }).catch(async () => {
+    await realPage.goto(`${realBaseUrl}/applicants`, { waitUntil: 'commit' });
+    await realPage.waitForURL('**/login').catch(async () => {
       const diagnostic = await realPage.locator('body').innerText().catch(() => 'no body content');
       throw new Error(`Expired-session recheck did not redirect: ${realPage.url()} ${diagnostic.slice(0, 200)}; sessions=${captured.session.length}; lists=${captured.list.length}`);
     });
     assert(realPageErrors.length === 0, realPageErrors.join(' | '));
+    assert(captured.unexpected.length === 0, `unexpected real-mode request: ${captured.unexpected.join(', ')}`);
     await realContext.close();
     realApiServer.kill();
     realApiServer = null;

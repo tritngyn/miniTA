@@ -1,5 +1,5 @@
 import { ApiError } from './client';
-import { jobs, rubrics } from '../data/fixtures';
+import { mockJobsApi } from './mockJobs';
 import type {
   ApplicationSubmissionRequest,
   ApplicationSubmissionResponse,
@@ -30,28 +30,12 @@ async function waitForMockResponse(operation: string) {
   }
 }
 
-function findPublicJob(slug: string): PublicJobResponse {
-  const job = jobs.find((item) => item.publicPath.split('/').filter(Boolean).at(-1) === slug);
-  if (!job || (job.status !== 'Published' && job.status !== 'Closed')) {
-    throw new ApiError(404, { code: 'JOB_NOT_FOUND', message: 'Public job was not found.' });
+function getAcceptingJob(slug: string): PublicJobResponse {
+  const job = mockJobsApi.getPublicJob(slug);
+  if (job.status === 'Closed') {
+    throw new ApiError(409, { code: 'JOB_CLOSED', message: 'This job no longer accepts applications.' });
   }
-  const rubric = rubrics.find((item) => item.jobId === job.id);
-  return {
-    id: job.id,
-    slug,
-    title: job.title,
-    department: job.department,
-    location: job.location,
-    employmentType: job.employmentType,
-    status: job.status,
-    description: job.description,
-    screeningQuestions: (rubric?.questions ?? []).map((question, index) => ({
-      id: question.id,
-      prompt: question.prompt,
-      isRequired: true,
-      displayOrder: index + 1,
-    })),
-  };
+  return job;
 }
 
 let nextReference = 1;
@@ -60,15 +44,12 @@ const activeApplications = new Set<string>();
 export const mockApplicationsApi = {
   async getPublicJob(slug: string): Promise<PublicJobResponse> {
     await waitForMockResponse('getPublicJob');
-    return structuredClone(findPublicJob(slug));
+    return mockJobsApi.getPublicJob(slug);
   },
 
   async submit(slug: string, input: ApplicationSubmissionRequest): Promise<ApplicationSubmissionResponse> {
     await waitForMockResponse('submit');
-    const job = findPublicJob(slug);
-    if (job.status === 'Closed') {
-      throw new ApiError(409, { code: 'JOB_CLOSED', message: 'This job no longer accepts applications.' });
-    }
+    getAcceptingJob(slug);
 
     const fieldErrors: Record<string, string> = {};
     if (!input.fullName.trim() || input.fullName.length > 255) fieldErrors.fullName = 'Enter your full name (255 characters or fewer).';
@@ -85,6 +66,8 @@ export const mockApplicationsApi = {
       if (signature !== '%PDF-') fieldErrors.cv = 'Upload one readable PDF with selectable text (up to 5 MB).';
     }
 
+    // The CV read yields, so check the job again before recording an application.
+    const job = getAcceptingJob(slug);
     const byId = new Map(job.screeningQuestions.map((question) => [question.id, question]));
     const submittedIds = new Set<string>();
     for (const answer of input.answers) {

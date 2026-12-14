@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -15,6 +15,10 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Surface } from '../../components/Surface';
 import { tokens } from '../../theme';
 import { formatDate } from '../../data/store';
+import { ProductApplicantStatus } from './ProductApplicantStatus';
+import type { ApplicantReviewPanel } from './MockApplicantReview';
+
+const MockApplicantReview = lazy(() => import('./MockApplicantReview'));
 
 function errorTitle(error: unknown) {
   if (error instanceof ApiError && error.status === 401) return 'Your session has expired';
@@ -36,15 +40,27 @@ function MatchingResult({ applicant }: { applicant: ApplicantDetailResponse }) {
         <strong className="tabular" style={{ fontSize: 32 }}>{applicant.matchScore === null ? 'Unavailable' : `${applicant.matchScore}%`}</strong>
         <span style={{ color: tokens.textSecondary }}>matching score</span>
       </div>
-      {applicant.evidence.length === 0 ? (
+      {applicant.evidence.length ? (
+        <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 12 }}>
+          {applicant.evidence.map((item) => (
+            <li key={item.criterionId}>
+              <strong>{item.criterionLabel}</strong>
+              <span style={{ marginLeft: 8, color: tokens.textSecondary }}>{item.outcome} · {item.weightPercent}% weight</span>
+              {item.evidenceExcerpt !== null ? (
+                <blockquote style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>{item.evidenceExcerpt}</blockquote>
+              ) : <p style={{ margin: '4px 0 0', color: tokens.textSecondary }}>No evidence found in the CV.</p>}
+            </li>
+          ))}
+        </ul>
+      ) : (
         <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>No criterion evidence was returned.</p>
-      ) : null}
+      )}
       <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>Matching supports human review. The application status is decided separately.</p>
     </>
   );
 }
 
-export function ProductApplicantDetail() {
+export function ProductApplicantDetail({ review }: { review?: ApplicantReviewPanel }) {
   const { applicationId } = useParams<{ applicationId: string }>();
   const { user, refreshSession } = useAuth();
   const [applicant, setApplicant] = useState<ApplicantDetailResponse | null>(null);
@@ -58,6 +74,8 @@ export function ProductApplicantDetail() {
   const previewUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
+    // Mock assignments and saved reviews live in this tab. Save rechecks mock scope.
+    if (review && API_MODE === 'mock') return;
     const refreshWhenVisible = () => setRefreshKey((current) => current + 1);
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') refreshWhenVisible();
@@ -68,7 +86,7 @@ export function ProductApplicantDetail() {
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [review]);
 
   useEffect(() => {
     let active = true;
@@ -105,7 +123,7 @@ export function ProductApplicantDetail() {
         previewUrlRef.current = null;
       }
     };
-  }, [applicationId, retryKey, refreshKey, user?.id, refreshSession]);
+  }, [applicationId, review, retryKey, refreshKey, user?.id, refreshSession]);
 
   const requestCv = async (mode: 'view' | 'download') => {
     if (!applicationId || !applicant?.permissions.canViewCv || cvBusy) return;
@@ -153,21 +171,56 @@ export function ProductApplicantDetail() {
     );
   }
 
+  const detailPath = `/applicants/${encodeURIComponent(applicant.id)}`;
+  const isHiringManager = user?.role === 'HiringManager';
+  const canUseNotes = user?.role === 'Recruiter' && (applicant.permissions.canReadNotes || applicant.permissions.canAddNote);
+  const canUseScorecard = applicant.permissions.canSubmitScorecard && (!isHiringManager || applicant.status === 'Shortlisted');
+  const scorecardPath = `${isHiringManager ? '/hiring-manager' : ''}${detailPath}/scorecard`;
+  const reviewTitle = review === 'notes' ? 'Internal notes' : 'Human scorecard';
+  const canUseReview = review === 'notes' ? canUseNotes : canUseScorecard;
+
   return (
     <HrShell breadcrumb={<span><RouterLink to="/applicants">Applicants</RouterLink> / {applicant.referenceCode}</span>}>
       <PageHeader
         title={applicant.fullName}
         description={`${applicant.jobTitle} · Application ${applicant.referenceCode}`}
         meta={<div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}><StatusBadge status={applicant.status} /><span style={{ color: tokens.textSecondary }}>Submitted {formatDate(applicant.submittedAt)}</span><span style={{ color: tokens.textMuted }}>Job: {applicant.jobStatus}</span></div>}
-        actions={<Button variant="outlined" component={RouterLink} to="/applicants">Back to inbox</Button>}
+        actions={review ? (
+          <Button variant="outlined" component={RouterLink} to={detailPath}>Back to applicant</Button>
+        ) : (
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            {canUseNotes && <Button variant="outlined" component={RouterLink} to={`${detailPath}/notes`}>Internal notes</Button>}
+            {canUseScorecard && <Button variant="outlined" component={RouterLink} to={scorecardPath}>Human scorecard</Button>}
+            <Button variant="outlined" component={RouterLink} to="/applicants">Back to inbox</Button>
+          </Box>
+        )}
       />
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(0,1.4fr) minmax(280px,0.8fr)' }, gap: 2.5, alignItems: 'start' }}>
+      {review ? (
+        <Section title={reviewTitle} id={`product-applicant-${review}`}>
+          {!canUseReview || !user ? (
+            <Callout variant="warning" role="alert" title={`${reviewTitle} access denied`}>
+              You do not have permission to use this feature for this application.
+            </Callout>
+          ) : API_MODE === 'real' ? (
+            <Callout variant="info" role="status" title={`${reviewTitle} unavailable`}>
+              This feature is waiting for its backend API.
+            </Callout>
+          ) : (
+            <Suspense fallback={<p role="status">Loading review…</p>}>
+              <MockApplicantReview key={`${applicant.id}:${user.id}:${review}`} applicant={applicant} user={user} panel={review} />
+            </Suspense>
+          )}
+        </Section>
+      ) : <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(0,1.4fr) minmax(280px,0.8fr)' }, gap: 2.5, alignItems: 'start' }}>
         <div style={{ display: 'grid', gap: 20 }}>
           <Section title="Matching result" id="product-applicant-matching">
             <Surface><MatchingResult applicant={applicant} /></Surface>
           </Section>
 
+          {API_MODE === 'real' ? (
+            <ProductApplicantStatus applicant={applicant} onReload={() => setRefreshKey((current) => current + 1)} />
+          ) : null}
           <Section title="Screening answers" id="product-applicant-answers">
             <Surface>
               {applicant.answers.length ? (
@@ -221,7 +274,7 @@ export function ProductApplicantDetail() {
             </Surface>
           </Section>
         </div>
-      </Box>
+      </Box>}
     </HrShell>
   );
 }

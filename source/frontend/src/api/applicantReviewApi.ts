@@ -8,6 +8,8 @@ import type {
   ApplicantDetail,
   ApplicantListResponse,
   ApplicationListQuery,
+  ApplicationStatus,
+  StatusHistoryItem,
 } from './applicantReviewTypes';
 
 export interface ApplicantApiOptions {
@@ -93,6 +95,18 @@ export const applicantReviewApi = {
     }
     return apiRequest<ApplicantDetail>(`/applications/${encodeURIComponent(applicationId)}`, {
       signal: options.signal,
+    });
+  },
+
+  getStatusHistory(applicationId: string, signal: AbortSignal) {
+    return apiRequest<{ items: StatusHistoryItem[] }>(
+      `/applications/${encodeURIComponent(applicationId)}/status-history`, { signal },
+    );
+  },
+
+  updateStatus(applicationId: string, expectedStatus: ApplicationStatus, status: ApplicationStatus, csrfToken: string) {
+    return apiRequest<{ id: string; status: ApplicationStatus }>(`/applications/${encodeURIComponent(applicationId)}/status`, {
+      method: 'PATCH', body: { expectedStatus, status, confirmed: true }, csrfToken,
     });
   },
 

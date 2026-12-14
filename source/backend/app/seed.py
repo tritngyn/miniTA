@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from os import getenv
 
 from sqlalchemy.orm import Session
 
 from app.auth.security import hash_password
+from app.config import get_settings
 from app.db import SessionLocal
 from app.jobs.models import (
     Job,
@@ -18,7 +20,7 @@ from app.jobs.models import (
 DEMO_PASSWORD_PLAINTEXT = "Password123!"
 
 
-def seed_database(db: Session) -> dict[str, int]:
+def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) -> dict[str, int]:
     """Idempotently seed baseline staff, jobs, assignments, rubrics, and screening questions."""
     now = datetime.now(timezone.utc)
 
@@ -52,12 +54,12 @@ def seed_database(db: Session) -> dict[str, int]:
                     email=item["email"],
                     full_name=item["full_name"],
                     role=item["role"],
-                    password_hash=hash_password(DEMO_PASSWORD_PLAINTEXT),
+                    password_hash=hash_password(demo_password),
                     is_active=True,
                 )
             )
         elif not existing_user.password_hash.startswith("pbkdf2_sha256$"):
-            existing_user.password_hash = hash_password(DEMO_PASSWORD_PLAINTEXT)
+            existing_user.password_hash = hash_password(demo_password)
 
     db.flush()
 
@@ -202,9 +204,12 @@ def seed_database(db: Session) -> dict[str, int]:
 
 
 def main() -> None:
-    """CLI entrypoint for seeding local development data."""
+    """Seed fictional users and jobs."""
+    demo_password = getenv("DEMO_SEED_PASSWORD") or DEMO_PASSWORD_PLAINTEXT
+    if get_settings().app_env not in {"local", "test"} and demo_password == DEMO_PASSWORD_PLAINTEXT:
+        raise SystemExit("Set a distinct DEMO_SEED_PASSWORD before seeding staging.")
     with SessionLocal() as db:
-        counts = seed_database(db)
+        counts = seed_database(db, demo_password=demo_password)
         print("Seed completed:", counts)
 
 
