@@ -20,6 +20,7 @@ import { InternalNotes } from './screens/hr/InternalNotes';
 import { Scorecard } from './screens/hr/Scorecard';
 import { StatusUpdate } from './screens/hr/StatusUpdate';
 import { Dashboard } from './screens/hr/Dashboard';
+import { ProductDashboard } from './screens/hr/ProductDashboard';
 import { HomePage } from './screens/public/HomePage';
 import { aiDraftForFrontend } from './data/fixtures';
 import { ProtectedRoute, useProductMode, useScreenSearchParams } from './routing';
@@ -80,7 +81,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-20':
       return <StatusUpdate />;
     case 'SCR-21':
-      return <Dashboard />;
+      return productMode ? <ProductDashboard /> : <Dashboard />;
     case 'SCR-22':
       return productMode ? <ProductPublicJob /> : <PublicJob />;
     default:
