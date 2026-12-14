@@ -262,7 +262,7 @@ async function checkRealModeRoutes() {
       });
     }
 
-    await check('product dashboard: real mode waits for the Dashboard API without requesting fixture metrics', async () => {
+    await check('product dashboard: real mode shows API failures without requesting fixture metrics', async () => {
       const dashboardPage = await realContext.newPage();
       const requests = [];
       await dashboardPage.route((url) => url.pathname.startsWith('/api/'), async (route) => {
@@ -279,9 +279,9 @@ async function checkRealModeRoutes() {
       });
       try {
         await dashboardPage.goto(`${realBaseUrl}/dashboard`, { waitUntil: 'commit' });
-        await dashboardPage.getByRole('status').filter({ hasText: 'Dashboard metrics are waiting for the backend API.' }).waitFor({ timeout: 20000 });
+        await dashboardPage.getByRole('alert').filter({ hasText: 'Dashboard data could not be loaded' }).waitFor({ timeout: 20000 });
         assert(await dashboardPage.getByRole('table').count() === 0, 'real mode must not render mock metrics');
-        assert(requests.length > 0 && requests.every((path) => path === '/api/auth/session'), 'pending dashboard must only check the staff session');
+        assert(requests.includes('/api/dashboard') && requests.every((path) => path === '/api/auth/session' || path === '/api/dashboard'), 'real dashboard must request live metrics');
       } finally {
         await dashboardPage.close();
       }
