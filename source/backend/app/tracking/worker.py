@@ -1,8 +1,9 @@
-"""Send one initial tracking email from the F04 queue."""
+"""Send initial tracking emails from the application queue."""
 
 import argparse
 import smtplib
 import ssl
+import time
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -137,15 +138,24 @@ def process_initial_email(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", help="Process only this application reference.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reference", help="Process only this application reference.")
+    mode.add_argument("--watch", action="store_true", help="Keep processing queued emails.")
     args = parser.parse_args()
-    with SessionLocal() as db:
-        result = process_initial_email(db, get_settings(), args.reference)
-    if result is None:
-        print("No queued email.")
-    else:
-        reference, status = result
-        print(f"{reference}: {status}")
+    settings = get_settings()
+
+    while True:
+        with SessionLocal() as db:
+            result = process_initial_email(db, settings, args.reference)
+        if result is not None:
+            reference, status = result
+            print(f"{reference}: {status}")
+        elif not args.watch:
+            print("No queued email.")
+        if not args.watch:
+            return
+        if result is None:
+            time.sleep(1)
 
 
 if __name__ == "__main__":
