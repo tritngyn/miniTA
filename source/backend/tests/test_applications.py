@@ -29,6 +29,13 @@ def upload_data(tmp_path, monkeypatch):
         "fullName": "Candidate Test", "phone": "0901234567", "email": email,
         "consent": "true", "answers": '[{"questionId":"sq_pub_01","answer":"2 years"}]',
     }
+    yield data, make_pdf("Test CV")
+    with SessionLocal.begin() as db:
+        for application in db.scalars(select(Application).where(Application.email == email)):
+            db.delete(application)
+
+
+def make_pdf(text: str) -> bytes:
     writer = PdfWriter()
     page = writer.add_blank_page(width=300, height=300)
     font = DictionaryObject({
@@ -40,14 +47,12 @@ def upload_data(tmp_path, monkeypatch):
         NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
     })
     stream = DecodedStreamObject()
-    stream.set_data(b"BT /F1 12 Tf 20 20 Td (Test CV) Tj ET")
+    text = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    stream.set_data(f"BT /F1 12 Tf 20 20 Td ({text}) Tj ET".encode("ascii"))
     page[NameObject("/Contents")] = writer._add_object(stream)
     output = BytesIO()
     writer.write(output)
-    yield data, output.getvalue()
-    with SessionLocal.begin() as db:
-        for application in db.scalars(select(Application).where(Application.email == email)):
-            db.delete(application)
+    return output.getvalue()
 
 
 def submit(client, upload_data):
