@@ -89,6 +89,11 @@ let records = fixtureJobs.map((job) => fixtureJob(job.id));
 let assignmentHistory = new Map<string, JobAssignmentHistoryEntry[]>();
 let nextId = 1;
 
+export function isMockJobAssignedTo(jobId: string, staffId: string) {
+  const job = records.find((item) => item.id === jobId);
+  return Boolean(job?.assignedManagers.some((manager) => manager.id === staffId));
+}
+
 function getRecord(jobId: string) {
   const job = records.find((item) => item.id === jobId);
   if (!job) throw new ApiError(404, { code: 'JOB_NOT_FOUND', message: 'Job was not found.' });

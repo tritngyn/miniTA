@@ -13,32 +13,9 @@ import { Field } from '../../components/FormField';
 import { Callout } from '../../components/Callout';
 import { formatDate, useDemo } from '../../data/store';
 import { canDemoManagerReview, SCORECARD_DEMO_MANAGER } from '../../data/fixtures';
-import { HIRING_RECOMMENDATIONS, type Application, type HiringRecommendation, type Job } from '../../data/types';
+import { HIRING_RECOMMENDATIONS, type HiringRecommendation } from '../../data/types';
+import { SCORECARD_CRITERIA, isScorecardRating, type SavedScorecard, type ScorecardInput } from '../../data/humanScorecard';
 import { tokens } from '../../theme';
-
-/** Illustrative criteria and scale: the approved scorecard rubric is still OPEN. */
-export const SCORECARD_CRITERIA = [
-  {
-    id: 'communication',
-    label: 'Communication & clarity',
-    hint: 'Explains decisions and trade-offs clearly in writing and conversation.',
-  },
-  {
-    id: 'craft',
-    label: 'Craft & quality',
-    hint: 'Ships work that holds up: correct, consistent and tested.',
-  },
-  {
-    id: 'collaboration',
-    label: 'Collaboration',
-    hint: 'Works with design, engineering and recruiters without losing context.',
-  },
-  {
-    id: 'ownership',
-    label: 'Ownership & initiative',
-    hint: 'Follows problems through and raises risks before they become blockers.',
-  },
-] as const;
 
 const SCALE = [
   { value: '1', label: 'Needs improvement' },
@@ -49,7 +26,7 @@ const SCALE = [
 ] as const;
 
 export function Scorecard() {
-  const { applications, jobs } = useDemo();
+  const { applications, jobs, saveScorecard } = useDemo();
   const [searchParams] = useScreenSearchParams();
   const location = useLocation();
   const state = searchParams.get('state');
@@ -69,36 +46,43 @@ export function Scorecard() {
   }
 
   return (
-    <ScorecardForm
-      key={`${application.id}:${state ?? ''}`}
-      application={application}
-      job={job}
-      isHiringManager={isHiringManager}
-      incomplete={state === 'incomplete'}
-    />
+    <ApplicantHeader application={application} job={job} active="scorecard" hiringManagerName={isHiringManager ? SCORECARD_DEMO_MANAGER : undefined}>
+      <ScorecardForm
+        key={`${application.id}:${state ?? ''}`}
+        saved={isHiringManager ? application.hiringManagerScorecard : application.scorecard ?? undefined}
+        isHiringManager={isHiringManager}
+        incomplete={state === 'incomplete'}
+        backLink={isHiringManager ? undefined : `/screens/SCR-17?application=${application.id}`}
+        onSave={({ ratings, comments, recommendation }) => saveScorecard(application.id, ratings, comments, recommendation)}
+      />
+    </ApplicantHeader>
   );
 }
 
-function ScorecardForm({ application, job, isHiringManager, incomplete }: {
-  application: Application;
-  job?: Job;
-  isHiringManager: boolean;
-  incomplete: boolean;
-}) {
-  const { saveScorecard } = useDemo();
-  const saved = isHiringManager ? application.hiringManagerScorecard : application.scorecard;
+function criterionLabel(label: string, product: boolean) {
+  return product ? label : label[0] + label.slice(1).toLowerCase();
+}
 
+export function ScorecardForm({ saved, onSave, isHiringManager, incomplete = false, product = false, backLink }: {
+  saved?: SavedScorecard;
+  onSave: (input: ScorecardInput) => void;
+  isHiringManager: boolean;
+  incomplete?: boolean;
+  product?: boolean;
+  backLink?: string;
+}) {
   const [ratings, setRatings] = useState<Record<string, string>>(() => {
     return Object.fromEntries(Object.entries(saved?.ratings ?? {}).map(([key, value]) => [key, String(value)]));
   });
   const [comments, setComments] = useState(saved?.comments ?? '');
   const [recommendation, setRecommendation] = useState<HiringRecommendation | ''>(
-    isHiringManager ? application.hiringManagerScorecard?.recommendation ?? '' : '',
+    saved?.recommendation ?? '',
   );
   const [attempted, setAttempted] = useState(incomplete);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const missing = SCORECARD_CRITERIA.filter((criterion) => !ratings[criterion.id]);
+  const missing = SCORECARD_CRITERIA.filter((criterion) => !isScorecardRating(Number(ratings[criterion.id])));
   const missingComments = isHiringManager && !comments.trim();
   const missingRecommendation = isHiringManager && !recommendation;
   const hasError = missing.length > 0 || missingComments || missingRecommendation;
@@ -107,42 +91,63 @@ function ScorecardForm({ application, job, isHiringManager, incomplete }: {
     event.preventDefault();
     setAttempted(true);
     setSavedMessage(null);
+    setSaveError(null);
     if (hasError) return;
-    saveScorecard(
-      application.id,
-      Object.fromEntries(Object.entries(ratings).map(([key, value]) => [key, Number(value)])),
-      comments.trim(),
-      isHiringManager && recommendation ? recommendation : undefined,
-    );
-    setSavedMessage('Scorecard saved. The application status is unchanged.');
+    try {
+      onSave({
+        ratings: Object.fromEntries(SCORECARD_CRITERIA.map(({ id }) => [id, Number(ratings[id])])),
+        comments: comments.trim(),
+        recommendation: recommendation || undefined,
+      });
+      setSavedMessage('Scorecard saved. The application status is unchanged.');
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'The scorecard could not be saved.');
+    }
   };
 
+  const recommendationField = (isHiringManager || product) && (
+    <Field
+      id="scorecard-recommendation"
+      label={isHiringManager ? 'Recommendation' : 'Recommendation (optional)'}
+      select
+      required={isHiringManager}
+      value={recommendation}
+      onChange={(event) => setRecommendation(event.target.value as HiringRecommendation | '')}
+      error={attempted && missingRecommendation}
+      helperText={attempted && missingRecommendation ? 'Choose one recommendation.' : 'Choose one recommendation for this applicant.'}
+    >
+      {!isHiringManager && <MenuItem value="">None</MenuItem>}
+      {HIRING_RECOMMENDATIONS.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+    </Field>
+  );
+
   return (
-    <ApplicantHeader application={application} job={job} active="scorecard" hiringManagerName={isHiringManager ? SCORECARD_DEMO_MANAGER : undefined}>
       <div style={{ maxWidth: 820 }}>
-        <p style={{ margin: '0 0 6px', fontSize: 14.5, color: tokens.textSecondary }}>
+        <p style={{ margin: product ? '0 0 18px' : '0 0 6px', fontSize: 14.5, color: tokens.textSecondary }}>
           Rate each criterion from 1 to 5. Saving a scorecard does not change the application status.
         </p>
-        <p style={{ margin: '0 0 18px', fontSize: 12.5, color: tokens.textMuted }}>
+        {!product && <p style={{ margin: '0 0 18px', fontSize: 12.5, color: tokens.textMuted }}>
           Criteria and the 1–5 scale are illustrative for this prototype; the approved scorecard rubric is
           still open.
-        </p>
+        </p>}
 
         {savedMessage ? (
           <div style={{ marginBottom: 18 }}>
             <Callout variant="success" role="status" title="Scorecard saved">
               {savedMessage}{' '}
-              {!isHiringManager && <RouterLink to={`/screens/SCR-17?application=${application.id}`}>Back to the applicant</RouterLink>}
+              {backLink && <RouterLink to={backLink}>Back to the applicant</RouterLink>}
             </Callout>
           </div>
         ) : null}
+
+        {saveError && <Callout variant="error" role="alert" title="Could not save the scorecard">{saveError}</Callout>}
 
         {attempted && hasError ? (
           <div style={{ marginBottom: 18 }}>
             <Callout variant="error" role="alert" title={isHiringManager ? 'Complete the required fields' : `Rate ${missing.length} more ${missing.length === 1 ? 'criterion' : 'criteria'}`}>
               <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
                 {missing.map((criterion) => (
-                  <li key={criterion.id}>{criterion.label}</li>
+                  <li key={criterion.id}>{criterionLabel(criterion.label, product)}</li>
                 ))}
                 {missingComments && <li>Enter supporting comments.</li>}
                 {missingRecommendation && <li>Choose one recommendation.</li>}
@@ -154,18 +159,7 @@ function ScorecardForm({ application, job, isHiringManager, incomplete }: {
         <form noValidate onSubmit={submit}>
           {isHiringManager && (
             <div style={{ display: 'grid', gap: 14, marginBottom: 18 }}>
-              <Field
-                id="scorecard-recommendation"
-                label="Recommendation"
-                select
-                required
-                value={recommendation}
-                onChange={(event) => setRecommendation(event.target.value as HiringRecommendation)}
-                error={attempted && missingRecommendation}
-                helperText={attempted && missingRecommendation ? 'Choose one recommendation.' : 'Choose one recommendation for this applicant.'}
-              >
-                {HIRING_RECOMMENDATIONS.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-              </Field>
+              {recommendationField}
               <Field
                 id="scorecard-comments"
                 label="Supporting comments"
@@ -186,7 +180,7 @@ function ScorecardForm({ application, job, isHiringManager, incomplete }: {
                   style={{ border: 'none', margin: 0, padding: 0 }}
                   aria-describedby={`${criterion.id}-hint`}
                 >
-                  <legend style={{ fontSize: 14.5, fontWeight: 600, padding: 0 }}>{criterion.label}</legend>
+                  <legend style={{ fontSize: 14.5, fontWeight: 600, padding: 0 }}>{criterionLabel(criterion.label, product)}</legend>
                   <p id={`${criterion.id}-hint`} style={{ margin: '4px 0 10px', fontSize: 12.5, color: tokens.textMuted }}>
                     {criterion.hint}
                   </p>
@@ -194,6 +188,7 @@ function ScorecardForm({ application, job, isHiringManager, incomplete }: {
                     row
                     name={`rating-${criterion.id}`}
                     value={ratings[criterion.id] ?? ''}
+                    aria-required={product ? true : undefined}
                     onChange={(event) =>
                       setRatings({ ...ratings, [criterion.id]: event.target.value })
                     }
@@ -213,7 +208,7 @@ function ScorecardForm({ application, job, isHiringManager, incomplete }: {
                       />
                     ))}
                   </RadioGroup>
-                  {attempted && !ratings[criterion.id] ? (
+                  {attempted && !isScorecardRating(Number(ratings[criterion.id])) ? (
                     <p role="alert" style={{ margin: '6px 0 0', fontSize: 13, color: tokens.danger }}>
                       Choose a rating for this criterion.
                     </p>
@@ -223,7 +218,8 @@ function ScorecardForm({ application, job, isHiringManager, incomplete }: {
             ))}
           </div>
 
-          {!isHiringManager && <div style={{ marginTop: 18 }}>
+          {!isHiringManager && <div style={product ? { display: 'grid', gap: 14, marginTop: 18 } : { marginTop: 18 }}>
+            {recommendationField}
             <Field
               id="scorecard-comments"
               label="Supporting comments (optional)"
@@ -256,6 +252,5 @@ function ScorecardForm({ application, job, isHiringManager, incomplete }: {
           </div>
         </form>
       </div>
-    </ApplicantHeader>
   );
 }
