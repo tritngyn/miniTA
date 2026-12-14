@@ -51,6 +51,7 @@ export interface RubricCriterionInput {
   /** The backend accepts Decimal JSON numbers or strings and serializes weights as strings. */
   weight: number | string;
   minMonths?: number | null;
+  aliases?: string[];
   displayOrder?: number;
 }
 
@@ -60,6 +61,7 @@ export interface RubricCriterionResponse {
   criterionType: CriterionType;
   weight: string;
   minMonths: number | null;
+  aliases?: string[];
   displayOrder: number;
 }
 

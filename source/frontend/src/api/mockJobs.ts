@@ -271,6 +271,7 @@ export const mockJobsApi = {
           name: criterion.name.trim(), criterionType: criterion.criterionType,
           weight: String(criterion.weight).trim(),
           minMonths: criterion.criterionType === 'experience' ? criterion.minMonths ?? null : null,
+          aliases: criterion.aliases ?? current.rubric?.criteria.find((saved) => saved.id === criterion.id && saved.name === criterion.name.trim() && saved.criterionType === criterion.criterionType)?.aliases ?? [],
           displayOrder: criterion.displayOrder ?? index + 1,
         })),
       },

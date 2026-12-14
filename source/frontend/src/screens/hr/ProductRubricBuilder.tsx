@@ -29,6 +29,7 @@ interface CriterionDraft {
   criterionType: CriterionType;
   weight: string;
   minMonths: string;
+  aliases: string;
 }
 
 interface QuestionDraft {
@@ -38,7 +39,8 @@ interface QuestionDraft {
   displayOrder?: number;
 }
 
-const newCriterion = (): CriterionDraft => ({ name: '', criterionType: 'required_skill', weight: '', minMonths: '' });
+const newCriterion = (): CriterionDraft => ({ name: '', criterionType: 'required_skill', weight: '', minMonths: '', aliases: '' });
+const parseAliases = (value: string): string[] => value.split(',').map((alias) => alias.trim()).filter(Boolean);
 const toCents = (value: string): number | null => {
   const normalized = value.trim();
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
@@ -86,6 +88,7 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
         id: 'id' in criterion && typeof criterion.id === 'string' ? criterion.id : undefined,
         name: criterion.name, criterionType: criterion.criterionType,
         weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+        aliases: (criterion.aliases ?? []).join(', '),
       })));
       setQuestions(result.screeningQuestions.map((question) => ({
         id: question.id, prompt: question.prompt, isRequired: question.isRequired, displayOrder: question.displayOrder,
@@ -102,7 +105,13 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
   const nameErrors = criteria.map((criterion) => criterion.name.trim() ? undefined : 'Enter a criterion description.');
   const experienceErrors = criteria.map((criterion) => criterion.criterionType !== 'experience' || (/^\d+$/.test(criterion.minMonths) && Number(criterion.minMonths) > 0)
     ? undefined : 'Enter experience in months (a positive whole number).');
-  const criteriaValid = criteria.length > 0 && weightErrors.every((value) => !value) && nameErrors.every((value) => !value) && experienceErrors.every((value) => !value);
+  const aliasErrors = criteria.map((criterion) => {
+    const aliases = parseAliases(criterion.aliases);
+    return aliases.length > 12 || aliases.some((alias) => [...alias].length > 100)
+      ? 'Enter up to 12 aliases, each 100 characters or fewer.'
+      : undefined;
+  });
+  const criteriaValid = criteria.length > 0 && weightErrors.every((value) => !value) && nameErrors.every((value) => !value) && experienceErrors.every((value) => !value) && aliasErrors.every((value) => !value);
   const totalValid = totalCents === 10000;
   const readOnly = Boolean(job && job.status !== 'Draft');
   const approved = job?.rubric?.status === 'Approved';
@@ -121,6 +130,8 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
     const nextErrors: Record<string, string> = {};
     if (criteria.length === 0) nextErrors.criteria = 'Add at least one criterion.';
     criteria.forEach((criterion, index) => {
+      const aliasError = aliasErrors[index];
+      if (aliasError) nextErrors['aliases-' + index] = aliasError;
       if (!criterion.name.trim()) nextErrors[`name-${index}`] = 'Enter a criterion description.';
       if (toCents(criterion.weight) === null) nextErrors[`weight-${index}`] = 'Enter a positive weight with up to two decimal places.';
       if (criterion.criterionType === 'experience' && (!/^\d+$/.test(criterion.minMonths) || Number(criterion.minMonths) < 1)) {
@@ -133,6 +144,7 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
     const body: RubricCriterionInput[] = criteria.map((criterion, index) => ({
       ...(criterion.id ? { id: criterion.id } : {}), name: criterion.name.trim(),
       criterionType: criterion.criterionType, weight: criterion.weight.trim(),
+      aliases: parseAliases(criterion.aliases),
       ...(criterion.criterionType === 'experience' ? { minMonths: Number(criterion.minMonths) } : {}), displayOrder: index + 1,
     }));
     rubricSaveLock.current = true;
@@ -147,6 +159,7 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
       setCriteria((updated.rubric?.criteria ?? []).map((criterion) => ({
         id: criterion.id, name: criterion.name, criterionType: criterion.criterionType,
         weight: criterion.weight, minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
+        aliases: (criterion.aliases ?? []).join(', '),
       })));
       setRubricDirty(false);
       setNotice(approved ? 'Rubric changes saved. Approval is required again before this rubric can be used.' : 'Rubric draft saved. Approve it explicitly when the weights total exactly 100%.');
@@ -227,6 +240,17 @@ export function ProductRubricBuilder({ aiDraft }: { aiDraft?: AiRubricCriterion[
                   <Field id={`criterion-weight-${index}`} label="Weight (%)" required value={criterion.weight} disabled={readOnly || savingRubric || approving} inputProps={{ inputMode: 'decimal' }} onChange={(event) => updateCriterion(index, { weight: event.target.value })} error={Boolean(fieldErrors[`weight-${index}`] || weightErrors[index])} helperText={fieldErrors[`weight-${index}`] ?? weightErrors[index] ?? 'Positive'} />
                   {criterion.criterionType === 'experience' ? <Field id={`criterion-months-${index}`} label="Minimum months" required value={criterion.minMonths} disabled={readOnly || savingRubric || approving} inputProps={{ inputMode: 'numeric' }} onChange={(event) => updateCriterion(index, { minMonths: event.target.value })} error={Boolean(fieldErrors[`months-${index}`] || experienceErrors[index])} helperText={fieldErrors[`months-${index}`] ?? experienceErrors[index] ?? 'Whole number'} /> : <div />}
                   {!readOnly ? <IconButton aria-label={`Remove criterion ${index + 1}`} disabled={savingRubric || approving} onClick={() => { setCriteria((current) => current.filter((_, itemIndex) => itemIndex !== index)); setRubricDirty(true); }}><DeleteOutlineIcon /></IconButton> : null}
+                  <Box sx={{ gridColumn: { xs: '1 / -1', md: '1 / 3' } }}>
+                    <Field
+                      id={'criterion-aliases-' + index}
+                      label="Matching aliases"
+                      value={criterion.aliases}
+                      disabled={readOnly || savingRubric || approving}
+                      onChange={(event) => updateCriterion(index, { aliases: event.target.value })}
+                      error={Boolean(fieldErrors['aliases-' + index] || aliasErrors[index])}
+                      helperText={fieldErrors['aliases-' + index] ?? aliasErrors[index] ?? 'Separate alternate names with commas.'}
+                    />
+                  </Box>
                 </Box>
               ))}
             </div>
