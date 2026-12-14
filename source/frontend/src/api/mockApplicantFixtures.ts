@@ -38,6 +38,7 @@ function seed(
   email: string,
   phone: string,
 ): MockApplicantSeed {
+  const hasRelevantExperience = matchScore !== null && matchScore > 0;
   return {
     id,
     referenceCode: `APP-DEMO-${id.slice(-3)}`,
@@ -55,9 +56,9 @@ function seed(
         criterionLabel: 'Example relevant experience',
         criterionType: 'experience',
         weightPercent: 25,
-        outcome: 'Matched',
-        evidenceExcerpt: 'Synthetic evidence from this mock applicant fixture.',
-        evidenceNotFound: false,
+        outcome: hasRelevantExperience ? 'Matched' : 'Missing',
+        evidenceExcerpt: hasRelevantExperience ? 'Synthetic evidence from this mock applicant fixture.' : null,
+        evidenceNotFound: !hasRelevantExperience,
       },
       {
         criterionId: `criterion-${id}-02`,
