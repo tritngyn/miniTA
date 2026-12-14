@@ -3,6 +3,10 @@ from threading import Event, Thread
 from uuid import uuid4
 
 import pytest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event, Thread
+
+from fastapi.testclient import TestClient
 
 from app.applications.models import Application, ApplicationWorkItem
 from app.auth.security import hash_token
@@ -461,3 +465,70 @@ def test_recruiter_resend_replaces_existing_recovery_link(
     assert new_link.status_code == 200, new_link.text
     assert new_link.json()["referenceCode"] == reference
     assert new_link.json()["officialStatus"] == "Applied"
+
+def test_concurrent_recruiter_resend_queues_only_once(
+    client, monkeypatch, queued_application
+):
+    reference = queued_application
+    delivery_url = f"/api/applications/{reference}/email-delivery"
+    resend_url = f"{delivery_url}/resend"
+
+    def fail_smtp(_, recipient, token):
+        raise ConnectionRefusedError("test: initial SMTP unavailable")
+
+    monkeypatch.setattr(worker, "send_tracking_email", fail_smtp)
+    assert process(reference) == (reference, "Failed")
+
+    def login_as_recruiter(recruiter_client):
+        response = recruiter_client.post(
+            "/api/auth/login",
+            json={
+                "email": "recruiter@minita.local",
+                "password": "Password123!",
+            },
+        )
+        assert response.status_code == 200, response.text
+        return {"X-CSRF-Token": response.json()["csrfToken"]}
+
+    first_client = client
+    second_client = TestClient(client.app)
+    try:
+        first_headers = login_as_recruiter(first_client)
+        second_headers = login_as_recruiter(second_client)
+        start = Barrier(2, timeout=5)
+
+        def request_resend(recruiter_client, headers):
+            start.wait()
+            return recruiter_client.post(resend_url, headers=headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(request_resend, first_client, first_headers)
+            second = executor.submit(request_resend, second_client, second_headers)
+            responses = [first.result(timeout=15), second.result(timeout=15)]
+
+        assert sorted(response.status_code for response in responses) == [202, 409]
+
+        accepted = next(response for response in responses if response.status_code == 202)
+        rejected = next(response for response in responses if response.status_code == 409)
+        assert accepted.json() == {"emailDeliveryStatus": "Queued"}
+        assert rejected.json()["code"] == "EMAIL_RESEND_NOT_ALLOWED"
+        assert first_client.get(delivery_url).json() == {"emailDeliveryStatus": "Queued"}
+
+        sent_tokens = []
+
+        def capture_email(_, recipient, token):
+            assert recipient.email == f"tracking-{reference}@example.com"
+            sent_tokens.append(token)
+
+        monkeypatch.setattr(worker, "send_tracking_email", capture_email)
+        assert process(reference) == (reference, "Sent")
+        assert process(reference) is None
+        assert len(sent_tokens) == 1
+        assert first_client.get(delivery_url).json() == {"emailDeliveryStatus": "Sent"}
+
+        tracking = first_client.post(TRACKING_VIEW_URL, json={"token": sent_tokens[0]})
+        assert tracking.status_code == 200, tracking.text
+        assert tracking.json()["referenceCode"] == reference
+        assert tracking.json()["officialStatus"] == "Applied"
+    finally:
+        second_client.close()
