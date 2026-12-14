@@ -19,31 +19,33 @@ for existing applications.
 
 `POST /api/jobs/{jobId}/rubric/ai-draft` requires a Recruiter and a Draft job.
 The server reads the saved job description, up to 15,000 characters after trimming. Send an empty body.
-The response uses the manual rubric criterion shape.
+The response uses the manual rubric criterion shape and includes suggested matching aliases for each criterion.
 
 ```json
 {
   "status": "Draft",
   "criteria": [
     {
-      "name": "Python",
+      "name": "React",
       "criterionType": "required_skill",
       "weight": "70.00",
       "minMonths": null,
+      "aliases": ["ReactJS", "React.js"],
       "displayOrder": 1
     },
     {
-      "name": "Python experience",
+      "name": "React",
       "criterionType": "experience",
       "weight": "30.00",
       "minMonths": 24,
+      "aliases": ["ReactJS", "React.js"],
       "displayOrder": 2
     }
   ]
 }
 ```
 
-Edit the preview in the rubric editor. Use `PUT /api/jobs/{jobId}/rubric` to
+Review and edit the criteria and matching aliases in the rubric editor. Use `PUT /api/jobs/{jobId}/rubric` to
 save and `POST /api/jobs/{jobId}/rubric/approve` to explicitly approve it.
 Offer **Create manually** on `503 AI_RUBRIC_UNAVAILABLE`,
 `504 AI_RUBRIC_TIMEOUT` or `502 AI_RUBRIC_INVALID_RESPONSE`.

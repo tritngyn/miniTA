@@ -72,6 +72,7 @@ def test_close_preserves_link_and_applications(client, review_data):
 
 @pytest.mark.parametrize("scenario, status, code", [
     ("ok", 200, None),
+    ("no_aliases", 200, None),
     ("timeout", 504, "AI_RUBRIC_TIMEOUT"),
     ("invalid", 502, "AI_RUBRIC_INVALID_RESPONSE"),
     ("unavailable", 503, "AI_RUBRIC_UNAVAILABLE"),
@@ -81,7 +82,8 @@ def test_ai_preview_and_manual_fallback(client, monkeypatch, draft_job, scenario
     path = f"/api/jobs/{job['id']}"
     assert_error(client.post(f"{path}/close", headers=headers), 409, "JOB_NOT_CLOSABLE")
     monkeypatch.setattr(staff_router, "get_settings", lambda: Settings(
-        ai_rubric_url="https://provider.example/v1/chat/completions", ai_rubric_model="test",
+        ai_rubric_url="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        ai_rubric_model="test", ai_rubric_api_key="fake-test-key",
     ))
     request_client = httpx.AsyncClient
 
@@ -90,14 +92,23 @@ def test_ai_preview_and_manual_fallback(client, monkeypatch, draft_job, scenario
         assert [message["role"] for message in body["messages"]] == ["system", "user"]
         assert body["messages"][1]["content"] == job["description"]
         assert job["id"] not in request.content.decode()
+        schema = body["response_format"]["json_schema"]["schema"]
+        items = schema["properties"]["criteria"]["items"]
+        assert items["properties"]["aliases"] == {"type": "array", "items": {"type": "string"}}
+        assert "aliases" in items["required"]
         if scenario == "timeout":
             raise httpx.ReadTimeout("test", request=request)
         if scenario == "unavailable":
             return httpx.Response(503)
+        criterion = {
+            "name": "React",
+            "criterionType": "required_skill",
+            "weight": "99.00" if scenario == "invalid" else "100.00",
+        }
+        if scenario == "ok":
+            criterion["aliases"] = ["ReactJS", "React.js"]
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({
-            "criteria": [{"name": "Python", "criterionType": "required_skill", "weight": (
-                "100.00" if scenario == "ok" else "99.00"
-            )}],
+            "criteria": [criterion],
         })}}]})
 
     monkeypatch.setattr(ai_rubric.httpx, "AsyncClient", lambda **kwargs: request_client(
@@ -121,8 +132,10 @@ def test_ai_preview_and_manual_fallback(client, monkeypatch, draft_job, scenario
         assert response.json()["status"] == "Draft"
         criteria = response.json()["criteria"]
         assert criteria[0]["weight"] == "100.00"
+        assert criteria[0]["aliases"] == (["ReactJS", "React.js"] if scenario == "ok" else [])
     saved = client.put(f"{path}/rubric", headers=headers, json={"criteria": criteria})
     assert saved.json()["rubric"]["status"] == "Draft"
+    assert saved.json()["rubric"]["criteria"][0]["aliases"] == criteria[0].get("aliases", [])
     approved = client.post(f"{path}/rubric/approve", headers=headers)
     assert approved.json()["rubric"]["status"] == "Approved"
 

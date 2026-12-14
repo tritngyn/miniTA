@@ -17,7 +17,17 @@ RUBRIC_INSTRUCTIONS = (
     'with a "criteria" array. Each row must have name, criterionType (required_skill, '
     "preferred_skill or experience), and a positive weight with at most two decimal places. "
     "Weights must total 100. Experience rows must name the relevant skill and include "
-    "a positive integer minMonths. Use concise skill names in skill criteria."
+    "a positive integer minMonths. Use concise skill names in skill criteria. "
+    "Include an aliases array on every row. Suggest at most three established standalone "
+    "names or abbreviations for the exact same skill in this job context. "
+    "For example, React can have ReactJS and React.js, TypeScript can have TS in a "
+    "software role, and Material UI can have MUI and Material-UI. "
+    "Use aliases only for skills actually in the rubric. Exclude related technologies, "
+    "job titles, broader categories, repetitions of the criterion name, and commas. "
+    "Do not invent variants by adding suffixes or descriptors, such as TypeScript.js "
+    "or ReactJS Library. "
+    "For experience criteria, use aliases of the skill itself without durations. "
+    "If you cannot name a reliable established alternative, use an empty array."
 )
 
 
@@ -59,8 +69,12 @@ async def generate_rubric_draft(description: str, settings: Settings) -> AiRubri
                                     },
                                     "weight": {"type": "number"},
                                     "minMonths": {"type": "integer"},
+                                    "aliases": {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                    },
                                 },
-                                "required": ["name", "criterionType", "weight"],
+                                "required": ["name", "criterionType", "weight", "aliases"],
                             },
                         },
                     },
