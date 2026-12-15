@@ -17,7 +17,7 @@ export function HomePage() {
           <nav className="home-nav" aria-label="Main">
             <a href="#features">Features</a>
             <a href="#how-it-works">How it works</a>
-            <RouterLink to="/screens/SCR-01" className="home-signin">
+            <RouterLink to="/screens/SCR-01" state={null} className="home-signin">
               Sign in
             </RouterLink>
             <RouterLink to="/signup" className="home-signup">
@@ -190,13 +190,13 @@ export function HomePage() {
       <footer className="home-footer">
         <div className="home-shell home-footer-inner">
           <div>
-            <div className="home-wordmark" style={{ fontSize: 16 }}>
+            <RouterLink to="/" className="home-wordmark" aria-label="miniTA home" style={{ fontSize: 16 }}>
               miniTA
-            </div>
+            </RouterLink>
             <p>Interactive prototype · Sample data</p>
           </div>
           <nav aria-label="Footer">
-            <RouterLink to="/screens/SCR-01">Sign in</RouterLink>
+            <RouterLink to="/screens/SCR-01" state={null}>Sign in</RouterLink>
             <RouterLink to="/signup">Sign up</RouterLink>
             <RouterLink to="/gallery">Explore demo</RouterLink>
           </nav>

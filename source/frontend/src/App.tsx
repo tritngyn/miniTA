@@ -138,7 +138,7 @@ export default function App() {
       <Route path="/signup" element={<SignupScreen />} />
       <Route path="/team" element={<ProtectedRoute roles={['Recruiter']}><TeamInvitations /></ProtectedRoute>} />
       <Route path="/access-denied" element={<StaffRoute screenId="SCR-03" />} />
-      <Route path="/dashboard" element={<StaffRoute screenId="SCR-21" roles={['Recruiter']} />} />
+      <Route path="/dashboard" element={<StaffRoute screenId="SCR-21" roles={['Recruiter', 'HiringManager']} />} />
       <Route path="/jobs" element={<StaffRoute screenId="SCR-06" roles={['Recruiter']} />} />
       <Route path="/jobs/new" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} scenario="new" />} />
       <Route path="/jobs/:jobId/edit" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} />} />
