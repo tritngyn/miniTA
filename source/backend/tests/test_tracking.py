@@ -673,12 +673,12 @@ def test_uncertain_resend_keeps_existing_link_and_does_not_retry(
     assert len(attempts) == 1
 
 
-def test_resend_commit_failure_keeps_delivery_unknown(
+def test_resend_commit_failure_preserves_old_link(
     client, monkeypatch, resend_with_existing_link
 ):
     from sqlalchemy import event
 
-    reference, _, delivery_url, _, _ = resend_with_existing_link
+    reference, old_token, delivery_url, _, _ = resend_with_existing_link
     resend_tokens = []
     monkeypatch.setattr(
         worker,
@@ -697,6 +697,7 @@ def test_resend_commit_failure_keeps_delivery_unknown(
             worker.process_initial_email(db, Settings(), reference)
 
     assert len(resend_tokens) == 1
+    assert client.post(TRACKING_VIEW_URL, json={"token": old_token}).status_code == 200
     assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Unknown"}
 
 
