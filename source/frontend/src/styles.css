@@ -123,9 +123,19 @@ button:focus-visible,
 .site-header a:focus-visible,
 .site-header button:focus-visible,
 .rail-link:focus-visible,
+.brand-home-link:focus-visible,
 .home-hero a:focus-visible,
 .home-footer a:focus-visible {
   outline-color: var(--minita-blue-light) !important;
+}
+
+.brand-home-link {
+  border-radius: 4px;
+}
+
+.brand-home-link:hover {
+  color: var(--minita-on-navy) !important;
+  opacity: 0.9;
 }
 
 .tabular {

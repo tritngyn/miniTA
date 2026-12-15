@@ -107,12 +107,70 @@ export function useScreenSearchParams(scenario?: string): [URLSearchParams] {
   return [merged];
 }
 
-function defaultPathForRole(role: StaffRole) {
-  return role === 'Recruiter' ? '/dashboard' : '/applicants';
+function defaultPathForRole(_role: StaffRole) {
+  return '/dashboard';
 }
 
 export function defaultStaffPath(role: StaffRole) {
   return defaultPathForRole(role);
+}
+
+export interface RedirectLocationLike {
+  pathname?: unknown;
+  search?: unknown;
+  hash?: unknown;
+}
+
+/**
+ * Resolve where an authenticated staff user should land after sign in.
+ * Preserves authorized internal deep links while ignoring stale demo, public, or auth routes.
+ */
+export function resolvePostLoginTarget(
+  from: RedirectLocationLike | null | undefined,
+  role: StaffRole,
+): string {
+  const path = typeof from?.pathname === 'string' ? from.pathname : '';
+  if (!path.startsWith('/') || path.startsWith('//')) {
+    return defaultStaffPath(role);
+  }
+  if (
+    path === '/' ||
+    path === '/login' ||
+    path === '/signup' ||
+    path === '/access-denied' ||
+    path === '/gallery' ||
+    path.startsWith('/screens/') ||
+    path.startsWith('/public/') ||
+    path.startsWith('/candidate/')
+  ) {
+    return defaultStaffPath(role);
+  }
+
+  const applicantRoute = path === '/applicants' || path.startsWith('/applicants/');
+  const recruiterOnlyApplicantSubroute =
+    applicantRoute &&
+    (path.endsWith('/notes') || path.endsWith('/scorecard') || path.endsWith('/status'));
+  const sharedRoute =
+    path === '/dashboard' || (applicantRoute && !recruiterOnlyApplicantSubroute);
+  const recruiterOnly =
+    path === '/jobs' || path.startsWith('/jobs/') || path === '/team' || recruiterOnlyApplicantSubroute;
+  const managerScorecard =
+    path.startsWith('/hiring-manager/applicants/') && path.endsWith('/scorecard');
+  const managerOnly = path.startsWith('/hiring-manager/');
+
+  const canReturn =
+    sharedRoute ||
+    (recruiterOnly && role === 'Recruiter') ||
+    (managerScorecard && role === 'HiringManager');
+  if (canReturn) {
+    const search = typeof from?.search === 'string' ? from.search : '';
+    const hash = typeof from?.hash === 'string' ? from.hash : '';
+    return `${path}${search}${hash}`;
+  }
+
+  const deniedByRole =
+    (recruiterOnly && role !== 'Recruiter') || (managerOnly && role !== 'HiringManager');
+  return deniedByRole ? '/access-denied' : defaultStaffPath(role);
 }
 
 export function scorecardScreenPath(applicationId: string, role?: StaffRole) {

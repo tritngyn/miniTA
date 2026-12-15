@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { ScreenLink as RouterLink, useProductMode, useScreenNavigate, useScreenSearchParams } from '../../routing';
+import { resolvePostLoginTarget, ScreenLink as RouterLink, useProductMode, useScreenNavigate, useScreenSearchParams, type RedirectLocationLike } from '../../routing';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
@@ -28,7 +28,20 @@ function AuthLayout({ children }: { children: React.ReactNode }) {
             justifyContent: 'space-between',
           }}
         >
-          <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.01em', color: tokens.onNavy }}>miniTA</span>
+          <RouterLink
+            to="/"
+            aria-label="miniTA home"
+            className="brand-home-link"
+            style={{
+              fontSize: 17,
+              fontWeight: 600,
+              letterSpacing: '-0.01em',
+              color: tokens.onNavy,
+              textDecoration: 'none',
+            }}
+          >
+            miniTA
+          </RouterLink>
           <span style={{ fontSize: 13.5, color: tokens.onNavyMuted }}>Internal workspace</span>
         </div>
       </header>
@@ -69,21 +82,8 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
       : auth.error?.message;
 
   if (location.pathname === '/login' && auth.status === 'authenticated' && auth.user && !forcedError && !forceLoading && searchParams.get('state') !== 'loading') {
-    const from = (location.state as { from?: { pathname?: unknown; search?: unknown; hash?: unknown } } | null)?.from;
-    const path = typeof from?.pathname === 'string' ? from.pathname : '';
-    const applicantRoute = path === '/applicants' || path.startsWith('/applicants/');
-    const managerScorecard = path.startsWith('/hiring-manager/applicants/') && path.endsWith('/scorecard');
-    const recruiterOnly = path === '/dashboard' || path === '/jobs' || path.startsWith('/jobs/') ||
-      (applicantRoute && (path.endsWith('/scorecard') || path.endsWith('/status')));
-    const managerOnly = path.startsWith('/hiring-manager/');
-    const deniedByRole = (recruiterOnly && auth.user.role !== 'Recruiter') || (managerOnly && auth.user.role !== 'HiringManager');
-    const canReturn = path.startsWith('/') && !path.startsWith('//') &&
-      ((applicantRoute && !path.endsWith('/scorecard') && !path.endsWith('/status')) ||
-        (recruiterOnly && auth.user.role === 'Recruiter') ||
-        (managerScorecard && auth.user.role === 'HiringManager'));
-    const target = canReturn
-      ? `${path}${typeof from?.search === 'string' ? from.search : ''}${typeof from?.hash === 'string' ? from.hash : ''}`
-      : deniedByRole ? '/access-denied' : auth.user.role === 'Recruiter' ? '/dashboard' : '/applicants';
+    const from = (location.state as { from?: RedirectLocationLike } | null)?.from;
+    const target = resolvePostLoginTarget(from, auth.user.role);
     return <Navigate to={target} replace />;
   }
 
@@ -97,7 +97,7 @@ export function LoginScreen({ forcedError = false, forceLoading = false }: { for
     try {
       const session = await auth.login({ email: email.trim(), password });
       if (!productMode) {
-        navigate(session.user.role === 'Recruiter' ? '/screens/SCR-06' : '/screens/SCR-04');
+        navigate(session.user.role === 'Recruiter' ? '/screens/SCR-21' : '/screens/SCR-04');
       }
     } catch {
       // AuthProvider stores the API error for the form to render.
@@ -199,7 +199,7 @@ export function AccessDeniedScreen() {
     setSignOutError(null);
     try {
       await auth.logout();
-      navigate('/login', { replace: true });
+      navigate('/login', { replace: true, state: null });
     } catch (error) {
       setSignOutError(error instanceof Error ? error.message : 'Could not sign out. Try again.');
     } finally {
