@@ -179,20 +179,16 @@ export function CandidateShell({ children, breadcrumb }: { children: ReactNode; 
             gap: 16,
           }}
         >
-          <Link
-            to="/"
-            aria-label="miniTA home"
-            className="brand-home-link"
+          <span
             style={{
               fontSize: 17,
               fontWeight: 600,
               letterSpacing: '-0.01em',
               color: tokens.onNavy,
-              textDecoration: 'none',
             }}
           >
             miniTA
-          </Link>
+          </span>
           <span style={{ fontSize: 13.5, color: tokens.onNavyMuted }}>{breadcrumb ?? 'Candidate'}</span>
         </div>
       </header>
