@@ -1,31 +1,44 @@
 
 import logging
 
-from sqlalchemy import select, true
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, aliased
 
 from app.applications.models import Application
 from app.auth.dependencies import AuthContext
 from app.errors import AppError
-from app.jobs.models import JobAssignment
+from app.jobs.models import Job, JobAssignment
 
 
 logger = logging.getLogger(__name__)
 
 
 def application_scope(auth: AuthContext):
-    """Build the application visibility condition for the current staff user."""
+    """Build the workspace- and role-scoped application visibility condition."""
+
+    scoped_job = aliased(Job)
 
     if auth.user.role == "Recruiter":
-        return true()
+        return (
+            select(scoped_job.id)
+            .where(
+                scoped_job.id == Application.job_id,
+                scoped_job.workspace_id == auth.user.workspace_id,
+            )
+            .correlate(Application)
+            .exists()
+        )
 
     if auth.user.role == "HiringManager":
         assigned_job = (
             select(JobAssignment.id)
+            .join(scoped_job, scoped_job.id == JobAssignment.job_id)
             .where(
                 JobAssignment.job_id == Application.job_id,
                 JobAssignment.hiring_manager_id == auth.user.id,
+                scoped_job.workspace_id == auth.user.workspace_id,
             )
+            .correlate(Application)
             .exists()
         )
 
@@ -52,7 +65,7 @@ def require_application_access(
     *,
     lock: bool = False,
 ) -> Application:
-    """Return an application only when it is within the current staff scope."""
+    """Return an application only when it is within the current workspace and role scope."""
 
     scope = application_scope(auth)
 
@@ -64,13 +77,16 @@ def require_application_access(
     if application is not None:
         return application
 
-    exists = db.scalar(
-        select(Application.id).where(
-            Application.id == application_id
+    exists_in_workspace = db.scalar(
+        select(Application.id)
+        .join(Job, Job.id == Application.job_id)
+        .where(
+            Application.id == application_id,
+            Job.workspace_id == auth.user.workspace_id,
         )
     )
 
-    if exists is None:
+    if exists_in_workspace is None:
         raise AppError(
             status_code=404,
             code="APPLICATION_NOT_FOUND",

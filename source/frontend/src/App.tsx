@@ -5,7 +5,8 @@ import { RubricBuilder } from './screens/hr/RubricBuilder';
 import { ApplicationForm } from './screens/candidate/ApplicationForm';
 import { Gallery } from './gallery/Gallery';
 import { PlaceholderScreen } from './screens/Placeholder';
-import { LoginScreen, AccessDeniedScreen } from './screens/auth/AuthScreens';
+import { LoginScreen, AccessDeniedScreen, SignupScreen } from './screens/auth/AuthScreens';
+import { TeamInvitations } from './screens/hr/TeamInvitations';
 import { JobForm } from './screens/hr/JobForm';
 import { JobList } from './screens/hr/JobList';
 import { JobDetail } from './screens/hr/JobDetail';
@@ -72,7 +73,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
         if (!jobId || preview?.jobId !== jobId || !Array.isArray(preview.criteria) || !preview.criteria.length) {
           return <Navigate to={jobId ? `/jobs/${encodeURIComponent(jobId)}/rubric` : '/jobs'} replace />;
         }
-        return <ProductRubricBuilder key={jobId} aiCriteria={preview.criteria} />;
+        return <ProductRubricBuilder key={jobId} aiCriteria={preview.criteria} aiManualReviewItems={preview.manualReviewItems} />;
       }
       if (productMode) return <ProductAiRubricReview />;
       return <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
@@ -134,8 +135,10 @@ export default function App() {
       <Route path="/gallery" element={<Gallery />} />
       <Route path="/screens/:screenId" element={<ScreenHost />} />
       <Route path="/login" element={<ScreenHost screenId="SCR-01" />} />
+      <Route path="/signup" element={<SignupScreen />} />
+      <Route path="/team" element={<ProtectedRoute roles={['Recruiter']}><TeamInvitations /></ProtectedRoute>} />
       <Route path="/access-denied" element={<StaffRoute screenId="SCR-03" />} />
-      <Route path="/dashboard" element={<StaffRoute screenId="SCR-21" roles={['Recruiter']} />} />
+      <Route path="/dashboard" element={<StaffRoute screenId="SCR-21" roles={['Recruiter', 'HiringManager']} />} />
       <Route path="/jobs" element={<StaffRoute screenId="SCR-06" roles={['Recruiter']} />} />
       <Route path="/jobs/new" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} scenario="new" />} />
       <Route path="/jobs/:jobId/edit" element={<StaffRoute screenId="SCR-05" roles={['Recruiter']} />} />

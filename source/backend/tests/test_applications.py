@@ -146,6 +146,27 @@ def test_definite_commit_failure_removes_cv(upload_data, tmp_path):
         assert response.status_code == 500
     assert_submission(upload_data, tmp_path, 0)
 
+def test_cv_is_preserved_when_commit_succeeds_but_acknowledgment_is_lost(
+    upload_data, tmp_path, monkeypatch
+):
+    from app.db import get_db
+
+    with SessionLocal() as session, TestClient(
+        app, raise_server_exceptions=False
+    ) as client:
+        original_commit = session.commit
+
+        def commit_then_lose_acknowledgment():
+            original_commit()
+            raise ConnectionError("test: commit acknowledgment lost")
+
+        monkeypatch.setattr(session, "commit", commit_then_lose_acknowledgment)
+        monkeypatch.setitem(app.dependency_overrides, get_db, lambda: session)
+
+        response = submit(client, upload_data)
+
+    assert response.status_code == 500, response.text
+    assert_submission(upload_data, tmp_path, 1)
 
 def test_upload_boundaries_preserve_exact_cv_limit(client, upload_data):
     data, pdf = upload_data

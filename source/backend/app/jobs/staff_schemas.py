@@ -69,11 +69,13 @@ class RubricCriterionOut(BaseModel):
 
 
 class RubricOut(BaseModel):
-    """Output schema for a job's evaluation rubric."""
+    """Output schema for a job's evaluation rubric version."""
 
     model_config = ConfigDict(populate_by_name=True)
 
     id: str
+    version_number: int = Field(serialization_alias="versionNumber")
+    revision: int
     status: str
     approved_at: datetime | None = Field(serialization_alias="approvedAt")
     criteria: list[RubricCriterionOut]
@@ -82,17 +84,111 @@ class RubricOut(BaseModel):
 class RubricUpdateIn(BaseModel):
     """Payload for replacing criteria on a Draft job's rubric."""
 
+    model_config = ConfigDict(populate_by_name=True)
+
+    criteria: list[RubricCriterionIn] = Field(min_length=1)
+    expected_revision: int | None = Field(default=None, ge=1, alias="expectedRevision")
+
+
+class RubricDraftUpdateIn(BaseModel):
+    """Payload for updating a Published job's draft rubric with optimistic concurrency."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    expected_revision: int = Field(ge=1, alias="expectedRevision")
     criteria: list[RubricCriterionIn] = Field(min_length=1)
 
 
+class RubricDraftApproveIn(BaseModel):
+    """Payload for approving and applying a Published job's draft rubric."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    expected_revision: int = Field(ge=1, alias="expectedRevision")
+
+
 class AiRubricCriterion(RubricCriterionIn):
+    model_config = ConfigDict(populate_by_name=True)
+
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     id: None = Field(default=None, exclude=True)
+    source_quote: str | None = Field(
+        default=None, max_length=500, alias="sourceQuote", serialization_alias="sourceQuote"
+    )
+    source_section: str | None = Field(
+        default=None, max_length=64, alias="sourceSection", serialization_alias="sourceSection"
+    )
+
+    @model_validator(mode="after")
+    def validate_experience_threshold(self) -> "AiRubricCriterion":
+        # Allow AI draft normalization to downgrade duration-less experience criteria cleanly.
+        if self.criterion_type == "experience" and self.min_months is None:
+            self.criterion_type = (
+                "preferred_skill" if self.source_section == "preferred" else "required_skill"
+            )
+        if self.criterion_type != "experience":
+            self.min_months = None
+        return self
+
+
+class AiManualReviewItem(BaseModel):
+    """Requirement better verified by human/interview review than CV keyword matching."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    source_quote: str | None = Field(
+        default=None, max_length=500, alias="sourceQuote", serialization_alias="sourceQuote"
+    )
+    source_section: Literal["required", "preferred"] = Field(
+        default="required", alias="sourceSection", serialization_alias="sourceSection"
+    )
+
+
+class AiRubricDraftIn(BaseModel):
+    """Optional confirmed scoring passages sent when drafting an AI rubric."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    required_qualifications: str | None = Field(
+        default=None, max_length=15_000, alias="requiredQualifications"
+    )
+    preferred_qualifications: str | None = Field(
+        default=None, max_length=15_000, alias="preferredQualifications"
+    )
+    responsibilities: str | None = Field(
+        default=None, max_length=15_000, alias="responsibilities"
+    )
+
+
+class AiRubricContextOut(BaseModel):
+    """Extracted or saved scoring requirements previewed for Recruiter confirmation."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    source_mode: Literal["structured", "extracted", "manual_required"] = Field(
+        serialization_alias="sourceMode"
+    )
+    required_qualifications: str = Field(serialization_alias="requiredQualifications")
+    preferred_qualifications: str = Field(serialization_alias="preferredQualifications")
+    responsibilities: str
+    excluded_headings: list[str] = Field(
+        default_factory=list, serialization_alias="excludedHeadings"
+    )
+    warnings: list[str] = Field(default_factory=list)
 
 
 class AiRubricDraftOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     status: Literal["Draft"] = "Draft"
     criteria: list[AiRubricCriterion] = Field(min_length=1, max_length=30)
+    manual_review_items: list[AiManualReviewItem] = Field(
+        default_factory=list,
+        alias="manualReviewItems",
+        serialization_alias="manualReviewItems",
+    )
 
 
 class JobCreateIn(BaseModel):
@@ -107,6 +203,15 @@ class JobCreateIn(BaseModel):
         default="Full-time", min_length=1, max_length=64, alias="employmentType"
     )
     description: str = Field(min_length=1)
+    required_qualifications: str | None = Field(
+        default=None, max_length=15_000, alias="requiredQualifications"
+    )
+    preferred_qualifications: str | None = Field(
+        default=None, max_length=15_000, alias="preferredQualifications"
+    )
+    responsibilities: str | None = Field(
+        default=None, max_length=15_000, alias="responsibilities"
+    )
     slug: str | None = Field(default=None, min_length=2, max_length=160)
     screening_questions: list[ScreeningQuestionIn] = Field(
         default_factory=list, alias="screeningQuestions"
@@ -125,6 +230,15 @@ class JobUpdateIn(BaseModel):
         default=None, min_length=1, max_length=64, alias="employmentType"
     )
     description: str | None = Field(default=None, min_length=1)
+    required_qualifications: str | None = Field(
+        default=None, max_length=15_000, alias="requiredQualifications"
+    )
+    preferred_qualifications: str | None = Field(
+        default=None, max_length=15_000, alias="preferredQualifications"
+    )
+    responsibilities: str | None = Field(
+        default=None, max_length=15_000, alias="responsibilities"
+    )
     screening_questions: list[ScreeningQuestionIn] | None = Field(
         default=None, alias="screeningQuestions"
     )
@@ -171,6 +285,13 @@ class JobDetailOut(BaseModel):
     location: str
     employment_type: str = Field(serialization_alias="employmentType")
     description: str
+    required_qualifications: str | None = Field(
+        default=None, serialization_alias="requiredQualifications"
+    )
+    preferred_qualifications: str | None = Field(
+        default=None, serialization_alias="preferredQualifications"
+    )
+    responsibilities: str | None = Field(default=None)
     status: str
     published_at: datetime | None = Field(serialization_alias="publishedAt")
     assigned_managers: list[AssignedManagerOut] = Field(
@@ -180,6 +301,9 @@ class JobDetailOut(BaseModel):
         serialization_alias="screeningQuestions"
     )
     rubric: RubricOut | None
+    draft_rubric: RubricOut | None = Field(
+        default=None, serialization_alias="draftRubric"
+    )
 
 
 class JobPublishOut(BaseModel):

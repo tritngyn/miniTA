@@ -1,28 +1,43 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from os import getenv
 
 from sqlalchemy.orm import Session
 
-from app.auth.security import hash_password
+from app.auth.models import WorkspaceInvitation
+from app.auth.security import hash_password, hash_token
 from app.config import get_settings
 from app.db import SessionLocal
 from app.jobs.models import (
+    DEFAULT_WORKSPACE_ID,
     Job,
     JobAssignment,
     Rubric,
     RubricCriterion,
     ScreeningQuestion,
     StaffUser,
+    Workspace,
 )
 
-# Synthetic demo password for local fixtures only.
+# Synthetic demo password and local invite tokens for localhost fixtures only.
 DEMO_PASSWORD_PLAINTEXT = "Password123!"
+DEMO_INVITE_HM_TOKEN = "demo-invite-hm-token-local"
+DEMO_INVITE_RECRUITER_TOKEN = "demo-invite-recruiter-token-local"
 
 
 def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) -> dict[str, int]:
-    """Idempotently seed baseline staff, jobs, assignments, rubrics, and screening questions."""
+    """Idempotently seed baseline workspace, staff, jobs, assignments, rubrics, and invitations."""
     now = datetime.now(timezone.utc)
+
+    if db.get(Workspace, DEFAULT_WORKSPACE_ID) is None:
+        db.add(
+            Workspace(
+                id=DEFAULT_WORKSPACE_ID,
+                name="miniTA Workspace",
+                slug="minita-default",
+            )
+        )
+        db.flush()
 
     staff_fixtures = [
         {
@@ -51,6 +66,7 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
             db.add(
                 StaffUser(
                     id=item["id"],
+                    workspace_id=DEFAULT_WORKSPACE_ID,
                     email=item["email"],
                     full_name=item["full_name"],
                     role=item["role"],
@@ -68,6 +84,7 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
         db.add(
             Job(
                 id="job_published_01",
+                workspace_id=DEFAULT_WORKSPACE_ID,
                 slug="backend-engineer-2026",
                 title="Backend Engineer (Python / FastAPI)",
                 department="Engineering",
@@ -88,6 +105,7 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
         db.add(
             Job(
                 id="job_draft_01",
+                workspace_id=DEFAULT_WORKSPACE_ID,
                 slug="frontend-engineer-draft",
                 title="Frontend Engineer (React / TypeScript)",
                 department="Engineering",
@@ -121,6 +139,8 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
             Rubric(
                 id="rubric_published_01",
                 job_id="job_published_01",
+                version_number=1,
+                revision=1,
                 status="Approved",
                 approved_by_id="usr_recruiter_01",
                 approved_at=now,
@@ -144,12 +164,17 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
                     display_order=order,
                 )
             )
+    seeded_published = db.get(Job, "job_published_01")
+    if seeded_published is not None and seeded_published.active_rubric_id is None:
+        seeded_published.active_rubric_id = "rubric_published_01"
 
     if db.get(Rubric, "rubric_draft_01") is None:
         db.add(
             Rubric(
                 id="rubric_draft_01",
                 job_id="job_draft_01",
+                version_number=1,
+                revision=1,
                 status="Draft",
             )
         )
@@ -165,6 +190,13 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
                 display_order=1,
             )
         )
+    seeded_draft = db.get(Job, "job_draft_01")
+    if (
+        seeded_draft is not None
+        and seeded_draft.draft_rubric_id is None
+        and seeded_draft.active_rubric_id is None
+    ):
+        seeded_draft.draft_rubric_id = "rubric_draft_01"
 
     screening_fixtures = [
         (
@@ -193,6 +225,36 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
                     display_order=order,
                 )
             )
+
+    if get_settings().app_env in {"local", "test"}:
+        invite_fixtures = [
+            (
+                "inv_demo_hm_01",
+                "hm.invited@minita.local",
+                "HiringManager",
+                DEMO_INVITE_HM_TOKEN,
+            ),
+            (
+                "inv_demo_recruiter_01",
+                "recruiter.invited@minita.local",
+                "Recruiter",
+                DEMO_INVITE_RECRUITER_TOKEN,
+            ),
+        ]
+        for inv_id, inv_email, inv_role, raw_token in invite_fixtures:
+            if db.get(WorkspaceInvitation, inv_id) is None:
+                db.add(
+                    WorkspaceInvitation(
+                        id=inv_id,
+                        workspace_id=DEFAULT_WORKSPACE_ID,
+                        email=inv_email,
+                        email_normalized=inv_email.lower(),
+                        role=inv_role,
+                        token_hash=hash_token(raw_token),
+                        invited_by_id="usr_recruiter_01",
+                        expires_at=now + timedelta(days=30),
+                    )
+                )
 
     db.commit()
     return {

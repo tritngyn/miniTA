@@ -1,8 +1,9 @@
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import Button from '@mui/material/Button';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import BadgeOutlinedIcon from '@mui/icons-material/BadgeOutlined';
+import GroupAddOutlinedIcon from '@mui/icons-material/GroupAddOutlined';
 import WorkOutlineIcon from '@mui/icons-material/WorkOutline';
 import type { ReactNode } from 'react';
 import { tokens } from '../theme';
@@ -13,6 +14,7 @@ const navItems = [
   { to: '/dashboard', label: 'Dashboard', icon: AssessmentOutlinedIcon },
   { to: '/jobs', label: 'Job postings', icon: WorkOutlineIcon },
   { to: '/applicants', label: 'Applicants', icon: BadgeOutlinedIcon },
+  { to: '/team', label: 'Team', icon: GroupAddOutlinedIcon },
 ];
 
 interface HrShellProps {
@@ -31,17 +33,18 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
   const productRoute = pathname !== '/' && pathname !== '/gallery' && !pathname.startsWith('/screens/');
   const recruiter = auth.user?.role === 'Recruiter';
   const items = productRoute
-    ? (recruiter ? navItems.map((item, index) => ({ ...item, to: ['/dashboard', '/jobs', '/applicants'][index] })) : [
+    ? (recruiter ? navItems : [
+      { to: '/dashboard', label: 'Dashboard', icon: AssessmentOutlinedIcon },
       { to: '/applicants', label: 'Applicants', icon: BadgeOutlinedIcon },
     ])
-    : navItems;
+    : navItems.slice(0, 3);
 
   const signOut = async () => {
     setSigningOut(true);
     setSignOutError(null);
     try {
       await auth.logout();
-      navigate('/login', { replace: true });
+      navigate('/login', { replace: true, state: null });
     } catch (error) {
       setSignOutError(error instanceof Error ? error.message : 'Could not sign out. Try again.');
     } finally {
@@ -64,8 +67,22 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
         }}
       >
         <div style={{ padding: '22px 20px 18px' }}>
-          <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.01em', color: tokens.onNavy }}>miniTA</div>
-          <div style={{ fontSize: 12.5, color: tokens.onNavyMuted, marginTop: 2 }}>Hiring workspace</div>
+          <Link
+            to="/"
+            aria-label="miniTA home"
+            className="brand-home-link"
+            style={{
+              display: 'inline-block',
+              fontSize: 17,
+              fontWeight: 600,
+              letterSpacing: '-0.01em',
+              color: tokens.onNavy,
+              textDecoration: 'none',
+            }}
+          >
+            miniTA
+          </Link>
+          <div style={{ fontSize: 12.5, color: tokens.onNavyMuted, marginTop: 2 }}>{auth.user?.workspaceName ?? 'Hiring workspace'}</div>
         </div>
 
         {(!hiringManagerName || (productRoute && !recruiter)) && <nav aria-label="Main" style={{ padding: '0 12px', flex: 1 }}>
@@ -162,7 +179,20 @@ export function CandidateShell({ children, breadcrumb }: { children: ReactNode; 
             gap: 16,
           }}
         >
-          <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.01em', color: tokens.onNavy }}>miniTA</span>
+          <Link
+            to="/"
+            aria-label="miniTA home"
+            className="brand-home-link"
+            style={{
+              fontSize: 17,
+              fontWeight: 600,
+              letterSpacing: '-0.01em',
+              color: tokens.onNavy,
+              textDecoration: 'none',
+            }}
+          >
+            miniTA
+          </Link>
           <span style={{ fontSize: 13.5, color: tokens.onNavyMuted }}>{breadcrumb ?? 'Candidate'}</span>
         </div>
       </header>

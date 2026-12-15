@@ -10,6 +10,8 @@ import type {
   JobResponse,
   JobUpdateRequest,
   PublicJobResponse,
+  RubricDraftApproveRequest,
+  RubricDraftUpdateRequest,
   RubricUpdateRequest,
   RubricResponse,
 } from './types';
@@ -73,6 +75,8 @@ function fixtureJob(jobId: string): JobResponse {
     // screening-response score group that the backend contract does not support.
     rubric: rubricFixture ? {
       id: rubricId,
+      versionNumber: 1,
+      revision: 1,
       status: rubricFixture.approvalState,
       approvedAt: rubricFixture.approvedAt ? `${rubricFixture.approvedAt}T00:00:00.000Z` : null,
       criteria: [
@@ -81,6 +85,7 @@ function fixtureJob(jobId: string): JobResponse {
         { id: `${rubricId}-3`, name: rubricFixture.experienceNotes || 'Relevant experience', criterionType: 'experience', weight: '30', minMonths: Number(rubricFixture.minYears) * 12, displayOrder: 3 },
       ],
     } : null,
+    draftRubric: null,
     updatedAt: `${fixture.updatedAt}T00:00:00.000Z`,
   };
 }
@@ -230,6 +235,9 @@ export const mockJobsApi = {
       location,
       employmentType: input.employmentType?.trim() || 'Full-time',
       description: input.description.trim(),
+      requiredQualifications: input.requiredQualifications?.trim() || null,
+      preferredQualifications: input.preferredQualifications?.trim() || null,
+      responsibilities: input.responsibilities?.trim() || null,
       status: 'Draft',
       publishedAt: null,
       assignedManagers: [],
@@ -240,6 +248,7 @@ export const mockJobsApi = {
         displayOrder: question.displayOrder ?? index + 1,
       })),
       rubric: null,
+      draftRubric: null,
       updatedAt: new Date().toISOString(),
     };
     records = [job, ...records];
@@ -257,6 +266,9 @@ export const mockJobsApi = {
       ...(location !== undefined ? { location } : {}),
       ...(input.employmentType !== undefined && input.employmentType !== null ? { employmentType: input.employmentType.trim() } : {}),
       ...(input.description !== undefined && input.description !== null ? { description: input.description.trim() } : {}),
+      ...(input.requiredQualifications !== undefined ? { requiredQualifications: input.requiredQualifications?.trim() || null } : {}),
+      ...(input.preferredQualifications !== undefined ? { preferredQualifications: input.preferredQualifications?.trim() || null } : {}),
+      ...(input.responsibilities !== undefined ? { responsibilities: input.responsibilities?.trim() || null } : {}),
       ...(input.screeningQuestions !== undefined && input.screeningQuestions !== null
         ? { screeningQuestions: input.screeningQuestions.map((question, index) => ({
           id: question.id ?? `mock-question-${index + 1}`,
@@ -292,6 +304,8 @@ export const mockJobsApi = {
       ...current,
       rubric: {
         id: rubricId,
+        versionNumber: current.rubric?.versionNumber ?? 1,
+        revision: (current.rubric?.revision ?? 0) + 1,
         // Editing an approved Draft rubric resets it to Draft, as the API contract specifies.
         status: 'Draft', approvedAt: null,
         criteria: input.criteria.map((criterion, index) => ({
@@ -319,7 +333,97 @@ export const mockJobsApi = {
     }
     const updated = updatedCopy({
       ...current,
-      rubric: { ...current.rubric, status: 'Approved', approvedAt: new Date().toISOString() },
+      rubric: { ...current.rubric, status: 'Approved', revision: current.rubric.revision + 1, approvedAt: new Date().toISOString() },
+    });
+    records = records.map((job) => job.id === jobId ? updated : job);
+    return structuredClone(updated);
+  },
+
+  async startRubricDraft(jobId: string): Promise<JobResponse> {
+    await waitForMockResponse('startRubricDraft');
+    const current = getRecord(jobId);
+    if (current.status === 'Closed') throw new ApiError(409, { code: 'JOB_CLOSED', message: 'Closed jobs cannot edit their rubric.' });
+    if (current.status !== 'Published') throw new ApiError(409, { code: 'JOB_NOT_PUBLISHED', message: 'Rubric drafts are only available for Published jobs.' });
+    if (current.draftRubric) return structuredClone(current);
+    if (!current.rubric) throw new ApiError(409, { code: 'RUBRIC_NOT_FOUND', message: 'Active rubric not found.' });
+    const draftId = `mock-rubric-${jobId}-v${current.rubric.versionNumber + 1}-${nextId++}`;
+    const draft: RubricResponse = {
+      id: draftId,
+      versionNumber: current.rubric.versionNumber + 1,
+      revision: 1,
+      status: 'Draft',
+      approvedAt: null,
+      criteria: current.rubric.criteria.map((criterion, index) => ({
+        ...structuredClone(criterion),
+        id: `${draftId}-criterion-${index + 1}`,
+      })),
+    };
+    const updated = updatedCopy({ ...current, draftRubric: draft });
+    records = records.map((job) => job.id === jobId ? updated : job);
+    return structuredClone(updated);
+  },
+
+  async updateRubricDraft(jobId: string, input: RubricDraftUpdateRequest): Promise<JobResponse> {
+    await waitForMockResponse('updateRubricDraft');
+    const current = getRecord(jobId);
+    if (current.status === 'Closed') throw new ApiError(409, { code: 'JOB_CLOSED', message: 'Closed jobs cannot edit their rubric.' });
+    if (!current.draftRubric || current.draftRubric.revision !== input.expectedRevision) {
+      throw new ApiError(409, { code: 'RUBRIC_REVISION_CONFLICT', message: 'This rubric draft was modified by another request.' });
+    }
+    const updated = updatedCopy({
+      ...current,
+      draftRubric: {
+        ...current.draftRubric,
+        revision: current.draftRubric.revision + 1,
+        criteria: input.criteria.map((criterion, index) => ({
+          id: criterion.id ?? `${current.draftRubric!.id}-criterion-${index + 1}-${nextId++}`,
+          name: criterion.name.trim(),
+          criterionType: criterion.criterionType,
+          weight: String(criterion.weight).trim(),
+          minMonths: criterion.criterionType === 'experience' ? criterion.minMonths ?? null : null,
+          aliases: criterion.aliases ?? [],
+          displayOrder: criterion.displayOrder ?? index + 1,
+        })),
+      },
+    });
+    records = records.map((job) => job.id === jobId ? updated : job);
+    return structuredClone(updated);
+  },
+
+  async discardRubricDraft(jobId: string, expectedRevision?: number): Promise<JobResponse> {
+    await waitForMockResponse('discardRubricDraft');
+    const current = getRecord(jobId);
+    if (current.status === 'Closed') throw new ApiError(409, { code: 'JOB_CLOSED', message: 'Closed jobs cannot edit their rubric.' });
+    if (!current.draftRubric) {
+      throw new ApiError(expectedRevision === undefined ? 404 : 409, {
+        code: expectedRevision === undefined ? 'RUBRIC_DRAFT_NOT_FOUND' : 'RUBRIC_REVISION_CONFLICT',
+        message: 'No edit draft exists for this job.',
+      });
+    }
+    if (expectedRevision !== undefined && current.draftRubric.revision !== expectedRevision) {
+      throw new ApiError(409, { code: 'RUBRIC_REVISION_CONFLICT', message: 'This rubric draft was modified by another request.' });
+    }
+    const updated = updatedCopy({ ...current, draftRubric: null });
+    records = records.map((job) => job.id === jobId ? updated : job);
+    return structuredClone(updated);
+  },
+
+  async approveRubricDraft(jobId: string, input: RubricDraftApproveRequest): Promise<JobResponse> {
+    await waitForMockResponse('approveRubricDraft');
+    const current = getRecord(jobId);
+    if (current.status === 'Closed') throw new ApiError(409, { code: 'JOB_CLOSED', message: 'Closed jobs cannot edit their rubric.' });
+    if (!current.draftRubric || current.draftRubric.revision !== input.expectedRevision) {
+      throw new ApiError(409, { code: 'RUBRIC_REVISION_CONFLICT', message: 'This rubric draft was modified by another request.' });
+    }
+    if (current.draftRubric.criteria.length === 0 ||
+      current.draftRubric.criteria.some((criterion) => weightCents(criterion.weight) === null) ||
+      current.draftRubric.criteria.reduce((total, criterion) => total + (weightCents(criterion.weight) ?? 0), 0) !== 10000) {
+      throw new ApiError(422, { code: 'RUBRIC_WEIGHT_SUM_INVALID', message: 'Criterion weights must sum to exactly 100.00.', fieldErrors: { criteria: 'Weights must total exactly 100%.' } });
+    }
+    const updated = updatedCopy({
+      ...current,
+      rubric: { ...current.draftRubric, status: 'Approved', revision: current.draftRubric.revision + 1, approvedAt: new Date().toISOString() },
+      draftRubric: null,
     });
     records = records.map((job) => job.id === jobId ? updated : job);
     return structuredClone(updated);

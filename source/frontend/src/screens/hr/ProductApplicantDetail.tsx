@@ -36,17 +36,26 @@ function errorTitle(error: unknown) {
 }
 
 function MatchingResult({ applicant }: { applicant: ApplicantDetailResponse }) {
+  const rubricLabel = `Rubric v${applicant.rubricVersion ?? 1}`;
   if (applicant.matchState === 'Pending') {
-    return <Callout variant="info" role="status" title="Matching is pending">Matching score: N/A</Callout>;
+    return (
+      <Callout variant="info" role="status" title="Matching is pending">
+        Matching score: N/A · {rubricLabel}
+      </Callout>
+    );
   }
   if (applicant.matchState === 'Failed') {
-    return <Callout variant="warning" role="status" title="Matching failed">Matching score: N/A</Callout>;
+    return (
+      <Callout variant="warning" role="status" title="Matching failed">
+        Matching score: N/A · {rubricLabel}
+      </Callout>
+    );
   }
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
         <strong className="tabular" style={{ fontSize: 32 }}>{applicant.matchScore === null ? 'N/A' : `${applicant.matchScore}%`}</strong>
-        <span style={{ color: tokens.textSecondary }}>Completed</span>
+        <span style={{ color: tokens.textSecondary }}>Completed · {rubricLabel}</span>
       </div>
       {applicant.evidence.length === 0 ? (
         <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>No criterion evidence was returned.</p>
