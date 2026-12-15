@@ -84,6 +84,9 @@ class Job(Base):
     location: Mapped[str] = mapped_column(String(160), nullable=False)
     employment_type: Mapped[str] = mapped_column(String(64), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
+    required_qualifications: Mapped[str | None] = mapped_column(Text, nullable=True)
+    preferred_qualifications: Mapped[str | None] = mapped_column(Text, nullable=True)
+    responsibilities: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="Draft")
     created_by_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("staff_users.id", ondelete="RESTRICT"), nullable=False

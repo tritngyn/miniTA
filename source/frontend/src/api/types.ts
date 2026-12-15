@@ -113,11 +113,45 @@ export interface RubricCriterionResponse {
   displayOrder: number;
 }
 
-export type AiRubricCriterion = Omit<RubricCriterionResponse, 'id'>;
+export type AiSourceSection = 'required' | 'preferred';
+
+export interface AiRubricCriterion extends Omit<RubricCriterionResponse, 'id'> {
+  sourceQuote?: string | null;
+  sourceSection?: AiSourceSection | null;
+}
+
+export interface AiManualReviewItem {
+  name: string;
+  reason: string;
+  sourceQuote?: string | null;
+  sourceSection: AiSourceSection;
+}
+
+export interface AiRubricContextResponse {
+  sourceMode: 'structured' | 'extracted' | 'manual_required';
+  requiredQualifications: string;
+  preferredQualifications: string;
+  responsibilities: string;
+  excludedHeadings: string[];
+  warnings: string[];
+}
+
+export interface AiRubricDraftRequest {
+  requiredQualifications?: string | null;
+  preferredQualifications?: string | null;
+  responsibilities?: string | null;
+}
+
+export interface AiRubricDraftResponse {
+  status: 'Draft';
+  criteria: AiRubricCriterion[];
+  manualReviewItems?: AiManualReviewItem[];
+}
 
 export interface AiRubricPreview {
   jobId: string;
   criteria: AiRubricCriterion[];
+  manualReviewItems?: AiManualReviewItem[];
 }
 
 export interface RubricResponse {
@@ -149,6 +183,9 @@ export interface JobCreateRequest {
   location?: string;
   employmentType?: string;
   description: string;
+  requiredQualifications?: string | null;
+  preferredQualifications?: string | null;
+  responsibilities?: string | null;
   slug?: string | null;
   screeningQuestions?: ScreeningQuestionInput[];
 }
@@ -159,6 +196,9 @@ export interface JobUpdateRequest {
   location?: string | null;
   employmentType?: string | null;
   description?: string | null;
+  requiredQualifications?: string | null;
+  preferredQualifications?: string | null;
+  responsibilities?: string | null;
   screeningQuestions?: ScreeningQuestionInput[] | null;
 }
 
@@ -188,6 +228,9 @@ export interface JobResponse {
   location: string;
   employmentType: string;
   description: string;
+  requiredQualifications?: string | null;
+  preferredQualifications?: string | null;
+  responsibilities?: string | null;
   status: JobStatus;
   publishedAt: string | null;
   assignedManagers: AssignedManagerResponse[];
