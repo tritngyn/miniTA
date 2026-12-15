@@ -16,6 +16,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { Surface } from '../../components/Surface';
 import { tokens } from '../../theme';
 import { formatDate } from '../../data/store';
+import { ApplicantEmailDelivery } from './ApplicantEmailDelivery';
 import { ApplicantStatusForm } from './StatusUpdate';
 import type { ApplicantReviewPanel } from './MockApplicantReview';
 
@@ -417,6 +418,10 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
               </dl>
             </Surface>
           </Section>
+
+          {API_MODE === 'real' && user?.role === 'Recruiter' && (
+            <ApplicantEmailDelivery key={applicant.id} applicationId={applicant.id} />
+          )}
 
           <Section title="Private CV" id="product-applicant-cv">
             <Surface>
