@@ -31,7 +31,7 @@ export function ProductApplicationSubmitted() {
           <Callout variant="warning" role="status" title="No confirmed submission was found">
             This page only confirms an application after the server returns a successful submission response.
           </Callout>
-          <Button sx={{ mt: 2 }} variant="outlined" component={RouterLink} to="/">Return to miniTA</Button>
+          <Button sx={{ mt: 2 }} variant="outlined" component={RouterLink} to="/candidate/tracking/unavailable">Recover your tracking link</Button>
         </div>
       </CandidateShell>
     );
@@ -48,16 +48,13 @@ export function ProductApplicationSubmitted() {
         <Surface>
           <DetailList rows={[
             { label: 'Reference', value: <span className="tabular">{receipt.referenceCode}</span> },
-            { label: 'Email status', value: receipt.emailDeliveryStatus },
+            { label: 'Tracking email at submission', value: 'Waiting to be sent' },
           ]} />
           <p style={{ margin: '14px 0 0', fontSize: 13.5, lineHeight: 1.6, color: tokens.textSecondary }}>
-            The status email is queued for processing. Queued does not mean it has been sent or delivered.
+            Use the link in your email to check your application status once the message arrives.
           </p>
         </Surface>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 20 }}>
-          <Button variant="outlined" component={RouterLink} to="/">Return to miniTA</Button>
-          <Button variant="text" component={RouterLink} to="/candidate/tracking/unavailable">Recover tracking link</Button>
-        </div>
+        <Button sx={{ mt: 2 }} variant="text" component={RouterLink} to="/candidate/tracking/unavailable">Recover tracking link</Button>
       </div>
     </CandidateShell>
   );
