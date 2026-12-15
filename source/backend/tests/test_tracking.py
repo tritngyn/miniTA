@@ -426,6 +426,12 @@ def test_recruiter_resend_replaces_existing_recovery_link(
         resend_url, headers={"X-CSRF-Token": login.json()["csrfToken"]}
     )
     assert queued.status_code == 202, queued.text
+    assert queued.json() == {"emailDeliveryStatus": "Queued"}
+
+    with SessionLocal() as db:
+        work = db.get(ApplicationWorkItem, (reference, "Email"))
+        assert work is not None
+        assert work.status == "Queued"
 
     if smtp_fails_first:
         monkeypatch.setattr(worker, "send_tracking_email", fail_smtp)
@@ -464,6 +470,79 @@ def test_recruiter_resend_replaces_existing_recovery_link(
     assert new_link.status_code == 200, new_link.text
     assert new_link.json()["referenceCode"] == reference
     assert new_link.json()["officialStatus"] == "Applied"
+
+def test_recruiter_cannot_resend_in_other_workspace(client, queued_application):
+    from sqlalchemy import delete, select
+
+    from app.auth.models import StaffSession
+    from app.jobs.models import StaffUser, Workspace
+
+    application_id = queued_application
+    work_key = (application_id, "Email")
+    resend_url = f"/api/applications/{application_id}/email-delivery/resend"
+    tag = uuid4().hex[:8]
+    email = f"resend-{tag}@acme.test"
+    password = "Password123!"
+    recruiter_id = None
+    workspace_id = None
+
+    with SessionLocal.begin() as db:
+        application = db.get(Application, application_id)
+        assert application is not None
+        job = db.get(Job, application.job_id)
+        assert job is not None
+        application_workspace_id = job.workspace_id
+        assert application_workspace_id is not None
+
+        work = db.get(ApplicationWorkItem, work_key)
+        assert work is not None
+        work.status = "Failed"
+
+    try:
+        with TestClient(client.app) as other_client:
+            signed = other_client.post(
+                "/api/auth/signup",
+                json={
+                    "fullName": "Resend Test Recruiter",
+                    "email": email,
+                    "password": password,
+                    "workspaceName": f"Resend Test {tag}",
+                },
+            )
+            assert signed.status_code == 201, signed.text
+
+            with SessionLocal() as db:
+                recruiter = db.scalar(select(StaffUser).where(StaffUser.email == email))
+                assert recruiter is not None
+                recruiter_id = recruiter.id
+                workspace_id = recruiter.workspace_id
+
+            assert signed.json()["user"]["role"] == "Recruiter"
+            assert workspace_id is not None
+            assert workspace_id != application_workspace_id
+
+            login = other_client.post(
+                "/api/auth/login",
+                json={"email": email, "password": password},
+            )
+            assert login.status_code == 200, login.text
+
+            response = other_client.post(
+                resend_url,
+                headers={"X-CSRF-Token": login.json()["csrfToken"]},
+            )
+            assert response.status_code == 404, response.text
+
+        with SessionLocal() as db:
+            work = db.get(ApplicationWorkItem, work_key)
+            assert work is not None
+            assert work.status == "Failed"
+    finally:
+        if recruiter_id is not None and workspace_id is not None:
+            with SessionLocal.begin() as db:
+                db.execute(delete(StaffSession).where(StaffSession.user_id == recruiter_id))
+                db.execute(delete(StaffUser).where(StaffUser.id == recruiter_id))
+                db.execute(delete(Workspace).where(Workspace.id == workspace_id))
 
 def test_concurrent_recruiter_resend_queues_only_once(
     client, monkeypatch, queued_application

@@ -264,9 +264,10 @@ def get_email_delivery(
 )
 def resend_tracking_email(
     application_id: str,
-    _: Annotated[AuthContext, Depends(require_recruiter)],
+    auth: Annotated[AuthContext, Depends(require_recruiter)],
     db: Annotated[Session, Depends(get_db)],
 ) -> EmailDeliveryOut:
+    require_application_access(db, auth, application_id)
     work = db.get(
         ApplicationWorkItem,
         (application_id, "Email"),
