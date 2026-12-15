@@ -12,7 +12,16 @@ import MenuItem from '@mui/material/MenuItem';
 import { ApiError } from '../../api/client';
 import { API_MODE } from '../../api/config';
 import { jobsApi } from '../../api/jobs';
-import type { CriterionType, JobResponse, RubricCriterionInput, ScreeningQuestionInput } from '../../api/types';
+import type {
+  AiManualReviewItem,
+  AiRubricContextResponse,
+  AiRubricCriterion,
+  AiSourceSection,
+  CriterionType,
+  JobResponse,
+  RubricCriterionInput,
+  ScreeningQuestionInput,
+} from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
 import { Field } from '../../components/FormField';
@@ -30,6 +39,8 @@ interface CriterionDraft {
   weight: string;
   minMonths: string;
   aliases: string;
+  sourceQuote?: string | null;
+  sourceSection?: AiSourceSection | null;
 }
 
 interface QuestionDraft {
@@ -50,7 +61,13 @@ const toCents = (value: string): number | null => {
 };
 const messageFor = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed. Try again.';
 
-export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriterionInput[] } = {}) {
+export function ProductRubricBuilder({
+  aiCriteria,
+  aiManualReviewItems,
+}: {
+  aiCriteria?: (RubricCriterionInput | AiRubricCriterion)[];
+  aiManualReviewItems?: AiManualReviewItem[];
+} = {}) {
   const navigate = useNavigate();
   const [searchParams] = useScreenSearchParams();
   const jobId = searchParams.get('job');
@@ -65,6 +82,12 @@ export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriter
   const [approving, setApproving] = useState(false);
   const [generatingDraft, setGeneratingDraft] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [loadingAiContext, setLoadingAiContext] = useState(false);
+  const [aiContextMeta, setAiContextMeta] = useState<AiRubricContextResponse | null>(null);
+  const [aiRequiredText, setAiRequiredText] = useState('');
+  const [aiPreferredText, setAiPreferredText] = useState('');
+  const [aiResponsibilitiesText, setAiResponsibilitiesText] = useState('');
   const [rubricDirty, setRubricDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -94,6 +117,8 @@ export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriter
         name: criterion.name, criterionType: criterion.criterionType,
         weight: String(criterion.weight), minMonths: criterion.minMonths == null ? '' : String(criterion.minMonths),
         aliases: (criterion.aliases ?? []).join(', '),
+        sourceQuote: 'sourceQuote' in criterion ? criterion.sourceQuote ?? null : null,
+        sourceSection: 'sourceSection' in criterion ? criterion.sourceSection ?? null : null,
       })));
       setQuestions(result.screeningQuestions.map((question) => ({
         id: question.id, prompt: question.prompt, isRequired: question.isRequired, displayOrder: question.displayOrder,
@@ -126,18 +151,53 @@ export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriter
   const approved = job?.rubric?.status === 'Approved';
   const rubricBusy = savingRubric || approving || generatingDraft;
 
+  const openAiContextPanel = async () => {
+    if (!job || readOnly || loadingAiContext || generatingDraft) return;
+    if (aiPanelOpen) {
+      setAiPanelOpen(false);
+      return;
+    }
+    setAiPanelOpen(true);
+    setLoadingAiContext(true);
+    setDraftError(null);
+    try {
+      const ctx = await jobsApi.getAiRubricContext(job.id);
+      setAiContextMeta(ctx);
+      setAiRequiredText(ctx.requiredQualifications);
+      setAiPreferredText(ctx.preferredQualifications);
+      setAiResponsibilitiesText(ctx.responsibilities);
+    } catch (cause) {
+      setDraftError(messageFor(cause));
+      if (cause instanceof ApiError && cause.status === 401) void refreshSession();
+    } finally {
+      setLoadingAiContext(false);
+    }
+  };
+
   const generateDraft = async () => {
     if (!job || readOnly || !csrfToken || draftRequest.current ||
         rubricSaveLock.current || questionsSaveLock.current || approvalLock.current) return;
+    if (!aiRequiredText.trim() && !aiPreferredText.trim()) {
+      setDraftError('Enter or select at least one Required or Preferred qualification passage before generating an AI draft.');
+      return;
+    }
     const controller = new AbortController();
     draftRequest.current = controller;
     setGeneratingDraft(true);
     setDraftError(null);
     try {
-      const preview = await jobsApi.generateRubricDraft(job.id, csrfToken, controller.signal);
+      const preview = await jobsApi.generateRubricDraft(job.id, csrfToken, controller.signal, {
+        requiredQualifications: aiRequiredText.trim() || null,
+        preferredQualifications: aiPreferredText.trim() || null,
+        responsibilities: aiResponsibilitiesText.trim() || null,
+      });
       if (!controller.signal.aborted) {
         navigate(`/jobs/${encodeURIComponent(job.id)}/rubric/ai/review`, {
-          state: { jobId: job.id, criteria: preview.criteria },
+          state: {
+            jobId: job.id,
+            criteria: preview.criteria,
+            manualReviewItems: preview.manualReviewItems ?? [],
+          },
         });
       }
     } catch (cause) {
@@ -252,10 +312,98 @@ export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriter
         description={aiCriteria ? 'Review and edit the suggested criteria before saving them to the job.' : 'Define job-specific evaluation criteria, weights and candidate screening questions.'}
         actions={<Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>Back to job</Button>} />
       {API_MODE === 'real' && !readOnly && !aiCriteria ? (
-        <Button type="button" variant="outlined" sx={{ mb: 2 }} aria-busy={generatingDraft}
-          disabled={rubricBusy || savingQuestions || !csrfToken} onClick={() => void generateDraft()}>
-          {generatingDraft ? 'Generating draft…' : 'Draft with AI assistant'}
-        </Button>
+        <Box sx={{ mb: 2 }}>
+          <Button
+            type="button"
+            variant="outlined"
+            aria-expanded={aiPanelOpen}
+            disabled={rubricBusy || savingQuestions || loadingAiContext || !csrfToken}
+            onClick={() => void openAiContextPanel()}
+          >
+            {aiPanelOpen ? 'Hide AI scoring context' : 'Draft with AI assistant'}
+          </Button>
+          {aiPanelOpen ? (
+            <Box sx={{ mt: 2 }}>
+              <Surface>
+                <h2 style={{ margin: '0 0 6px', fontSize: 17, fontWeight: 600 }}>Confirm scoring requirements for AI</h2>
+                <p style={{ margin: '0 0 14px', fontSize: 13.5, color: tokens.textSecondary }}>
+                  Only the Required and Preferred passages below are used to propose rubric criteria. Company overview, benefits, and application instructions stay on the public posting and are excluded from scoring.
+                </p>
+                {loadingAiContext ? <p role="status">Extracting scoring sections from job description…</p> : (
+                  <div style={{ display: 'grid', gap: 14 }}>
+                    {aiContextMeta?.sourceMode === 'manual_required' ? (
+                      <Alert severity="warning">
+                        {aiContextMeta.warnings[0] ?? 'Standard requirements headings were not detected. Review and trim the passages below to include only scoring requirements.'}
+                      </Alert>
+                    ) : null}
+                    {aiContextMeta?.sourceMode === 'extracted' ? (
+                      <Alert severity="info">
+                        Extracted requirements from the saved job description.
+                        {aiContextMeta.excludedHeadings.length
+                          ? ` Excluded non-scoring sections: ${aiContextMeta.excludedHeadings.join(', ')}.`
+                          : ''}
+                      </Alert>
+                    ) : null}
+                    {aiContextMeta?.sourceMode === 'structured' ? (
+                      <Alert severity="success">
+                        Using saved structured scoring requirements for this job.
+                      </Alert>
+                    ) : null}
+                    <Field
+                      id="ai-context-required"
+                      label="Required qualifications"
+                      multiline
+                      minRows={4}
+                      value={aiRequiredText}
+                      disabled={generatingDraft}
+                      onChange={(event) => setAiRequiredText(event.target.value)}
+                      helperText="Used for required_skill and explicit-duration experience criteria."
+                    />
+                    <Field
+                      id="ai-context-preferred"
+                      label="Preferred qualifications"
+                      multiline
+                      minRows={3}
+                      value={aiPreferredText}
+                      disabled={generatingDraft}
+                      onChange={(event) => setAiPreferredText(event.target.value)}
+                      helperText="Used for preferred_skill criteria."
+                    />
+                    <Field
+                      id="ai-context-responsibilities"
+                      label="Responsibilities (context only)"
+                      multiline
+                      minRows={3}
+                      value={aiResponsibilitiesText}
+                      disabled={generatingDraft}
+                      onChange={(event) => setAiResponsibilitiesText(event.target.value)}
+                      helperText="Used only to clarify requirements; tools learned during an internship are not turned into mandatory criteria."
+                    />
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                      <Button
+                        type="button"
+                        variant="contained"
+                        aria-busy={generatingDraft}
+                        disabled={generatingDraft || !csrfToken}
+                        onClick={() => void generateDraft()}
+                      >
+                        {generatingDraft ? 'Generating draft…' : 'Generate AI draft'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="text"
+                        disabled={generatingDraft}
+                        onClick={() => setAiPanelOpen(false)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </Surface>
+            </Box>
+          ) : null}
+        </Box>
       ) : null}
       <div style={{ marginBottom: 20, display: 'flex', gap: 12, alignItems: 'center' }}><JobStatusBadge status={job.status} /><span style={{ color: tokens.textSecondary, fontSize: 14 }}>{job.rubric?.status ?? 'No rubric saved'}</span></div>
       {error ? <div style={{ marginBottom: 16 }}><Callout variant="error" role="alert" title="Could not save changes">{error}</Callout></div> : null}
@@ -290,6 +438,23 @@ export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriter
                       helperText={fieldErrors['aliases-' + index] ?? aliasErrors[index] ?? 'Separate alternate names with commas.'}
                     />
                   </Box>
+                  {criterion.sourceQuote ? (
+                    <Box
+                      sx={{
+                        gridColumn: '1 / -1',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        background: tokens.surfaceSunken,
+                        fontSize: 13,
+                        color: tokens.textSecondary,
+                      }}
+                    >
+                      <strong>
+                        Source ({criterion.sourceSection === 'preferred' ? 'Preferred' : 'Required'}):
+                      </strong>{' '}
+                      “{criterion.sourceQuote}”
+                    </Box>
+                  ) : null}
                 </Box>
               ))}
             </div>
@@ -307,6 +472,38 @@ export function ProductRubricBuilder({ aiCriteria }: { aiCriteria?: RubricCriter
           </Box>
         </Surface>
       </Section>
+
+      {aiCriteria && aiManualReviewItems && aiManualReviewItems.length > 0 ? (
+        <Section
+          title="Recommended for manual / interview review"
+          description="These requirements are difficult to verify reliably by CV keyword matching (such as soft skills or current enrollment status). Review them manually during screening or interviews."
+          id="ai-manual-review-items"
+        >
+          <Surface>
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 12 }}>
+              {aiManualReviewItems.map((item, idx) => (
+                <li
+                  key={`${item.name}-${idx}`}
+                  style={{
+                    paddingTop: idx === 0 ? 0 : 12,
+                    borderTop: idx === 0 ? 'none' : `1px solid ${tokens.border}`,
+                  }}
+                >
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>{item.name}</div>
+                  <div style={{ fontSize: 13.5, color: tokens.textSecondary, marginTop: 2 }}>
+                    {item.reason}
+                  </div>
+                  {item.sourceQuote ? (
+                    <div style={{ fontSize: 12.5, color: tokens.textMuted, marginTop: 4 }}>
+                      Source ({item.sourceSection === 'preferred' ? 'Preferred' : 'Required'}): “{item.sourceQuote}”
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </Surface>
+        </Section>
+      ) : null}
 
       {!aiCriteria ? <Section title="Candidate screening questions" description="These questions are job application fields, separate from rubric scoring criteria." id="screening-questions">
         <Surface>

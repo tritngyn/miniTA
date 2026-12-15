@@ -1,7 +1,9 @@
 import { API_MODE } from './config';
 import { apiRequest } from './client';
 import type {
-  AiRubricCriterion,
+  AiRubricContextResponse,
+  AiRubricDraftRequest,
+  AiRubricDraftResponse,
   AssignedManagerResponse,
   JobAssignmentsRequest,
   JobAssignmentHistoryEntry,
@@ -53,10 +55,28 @@ export const jobsApi = {
     return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}`, { method: 'PATCH', body: input, csrfToken });
   },
 
-  generateRubricDraft(jobId: string, csrfToken: string, signal: AbortSignal) {
-    return apiRequest<{ status: 'Draft'; criteria: AiRubricCriterion[] }>(`/jobs/${encodeURIComponent(jobId)}/rubric/ai-draft`, {
-      method: 'POST', csrfToken, signal,
-    });
+  getAiRubricContext(jobId: string, signal?: AbortSignal): Promise<AiRubricContextResponse> {
+    return apiRequest<AiRubricContextResponse>(
+      `/jobs/${encodeURIComponent(jobId)}/rubric/ai-context`,
+      { signal },
+    );
+  },
+
+  generateRubricDraft(
+    jobId: string,
+    csrfToken: string,
+    signal: AbortSignal,
+    input?: AiRubricDraftRequest,
+  ): Promise<AiRubricDraftResponse> {
+    return apiRequest<AiRubricDraftResponse>(
+      `/jobs/${encodeURIComponent(jobId)}/rubric/ai-draft`,
+      {
+        method: 'POST',
+        ...(input ? { body: input } : {}),
+        csrfToken,
+        signal,
+      },
+    );
   },
 
   async updateRubric(jobId: string, input: RubricUpdateRequest, csrfToken: string): Promise<JobResponse> {

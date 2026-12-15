@@ -72,7 +72,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
         if (!jobId || preview?.jobId !== jobId || !Array.isArray(preview.criteria) || !preview.criteria.length) {
           return <Navigate to={jobId ? `/jobs/${encodeURIComponent(jobId)}/rubric` : '/jobs'} replace />;
         }
-        return <ProductRubricBuilder key={jobId} aiCriteria={preview.criteria} />;
+        return <ProductRubricBuilder key={jobId} aiCriteria={preview.criteria} aiManualReviewItems={preview.manualReviewItems} />;
       }
       if (productMode) return <ProductAiRubricReview />;
       return <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;

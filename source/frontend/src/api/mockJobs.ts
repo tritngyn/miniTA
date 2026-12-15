@@ -230,6 +230,9 @@ export const mockJobsApi = {
       location,
       employmentType: input.employmentType?.trim() || 'Full-time',
       description: input.description.trim(),
+      requiredQualifications: input.requiredQualifications?.trim() || null,
+      preferredQualifications: input.preferredQualifications?.trim() || null,
+      responsibilities: input.responsibilities?.trim() || null,
       status: 'Draft',
       publishedAt: null,
       assignedManagers: [],
@@ -257,6 +260,9 @@ export const mockJobsApi = {
       ...(location !== undefined ? { location } : {}),
       ...(input.employmentType !== undefined && input.employmentType !== null ? { employmentType: input.employmentType.trim() } : {}),
       ...(input.description !== undefined && input.description !== null ? { description: input.description.trim() } : {}),
+      ...(input.requiredQualifications !== undefined ? { requiredQualifications: input.requiredQualifications?.trim() || null } : {}),
+      ...(input.preferredQualifications !== undefined ? { preferredQualifications: input.preferredQualifications?.trim() || null } : {}),
+      ...(input.responsibilities !== undefined ? { responsibilities: input.responsibilities?.trim() || null } : {}),
       ...(input.screeningQuestions !== undefined && input.screeningQuestions !== null
         ? { screeningQuestions: input.screeningQuestions.map((question, index) => ({
           id: question.id ?? `mock-question-${index + 1}`,

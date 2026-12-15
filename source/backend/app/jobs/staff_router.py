@@ -3,7 +3,7 @@ from decimal import Decimal
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Body, Depends, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.errors import AppError
 from app.jobs.ai_rubric import generate_rubric_draft
+from app.jobs.jd_sections import JdScoringContext, extract_jd_scoring_context
 from app.jobs.models import (
     Job,
     JobAssignment,
@@ -22,6 +23,8 @@ from app.jobs.models import (
     StaffUser,
 )
 from app.jobs.staff_schemas import (
+    AiRubricContextOut,
+    AiRubricDraftIn,
     AiRubricDraftOut,
     AssignedManagerOut,
     AssignmentActorOut,
@@ -133,6 +136,9 @@ def _serialize_job(db: Session, job: Job) -> JobDetailOut:
         location=job.location,
         employment_type=job.employment_type,
         description=job.description,
+        required_qualifications=job.required_qualifications,
+        preferred_qualifications=job.preferred_qualifications,
+        responsibilities=job.responsibilities,
         status=job.status,
         published_at=job.published_at,
         assigned_managers=[_manager_out(hm) for hm in hm_rows],
@@ -189,6 +195,9 @@ def create_job(
         location=payload.location.strip(),
         employment_type=payload.employment_type.strip(),
         description=payload.description.strip(),
+        required_qualifications=(payload.required_qualifications or "").strip() or None,
+        preferred_qualifications=(payload.preferred_qualifications or "").strip() or None,
+        responsibilities=(payload.responsibilities or "").strip() or None,
         status="Draft",
         created_by_id=auth.user.id,
     )
@@ -271,6 +280,12 @@ def update_draft_job(
         job.employment_type = payload.employment_type.strip()
     if payload.description is not None:
         job.description = payload.description.strip()
+    if "required_qualifications" in payload.model_fields_set:
+        job.required_qualifications = (payload.required_qualifications or "").strip() or None
+    if "preferred_qualifications" in payload.model_fields_set:
+        job.preferred_qualifications = (payload.preferred_qualifications or "").strip() or None
+    if "responsibilities" in payload.model_fields_set:
+        job.responsibilities = (payload.responsibilities or "").strip() or None
 
     if payload.screening_questions is not None:
         job.screening_questions.clear()
@@ -377,31 +392,80 @@ def list_assignment_history(
     ]
 
 
-def _load_ai_job_description(
+def _load_ai_scoring_context(
     job_id: str,
+    payload: AiRubricDraftIn | None = Body(default=None),
     _: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
-) -> str:
+) -> JdScoringContext:
     job = _load_job_or_404(db, job_id)
     _require_draft_job(job)
     description = job.description.strip()
+    saved_req = job.required_qualifications
+    saved_pref = job.preferred_qualifications
+    saved_resp = job.responsibilities
     db.rollback()
 
-    if not description or len(description) > 15_000:
+    has_override = payload is not None and bool(
+        (payload.required_qualifications or "").strip()
+        or (payload.preferred_qualifications or "").strip()
+    )
+    if has_override and payload is not None:
+        context = extract_jd_scoring_context(
+            description,
+            required_qualifications=payload.required_qualifications,
+            preferred_qualifications=payload.preferred_qualifications,
+            responsibilities=payload.responsibilities,
+        )
+    else:
+        context = extract_jd_scoring_context(
+            description,
+            required_qualifications=saved_req,
+            preferred_qualifications=saved_pref,
+            responsibilities=saved_resp,
+        )
+
+    prompt_text = context.prompt_text().strip()
+    if not prompt_text or len(prompt_text) > 15_000:
         raise AppError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "AI_JOB_DESCRIPTION_INVALID",
-            "The saved job description must contain 1 to 15,000 characters. Edit it in the job details.",
+            "The scoring requirements must contain 1 to 15,000 characters. Edit them in the job details or scoring preview.",
         )
-    return description
+    return context
+
+
+@router.get("/{job_id}/rubric/ai-context", response_model=AiRubricContextOut)
+def get_ai_rubric_context(
+    job_id: str,
+    _: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> AiRubricContextOut:
+    """Return saved or auto-extracted scoring sections for Recruiter confirmation."""
+    job = _load_job_or_404(db, job_id)
+    _require_draft_job(job)
+    context = extract_jd_scoring_context(
+        job.description,
+        required_qualifications=job.required_qualifications,
+        preferred_qualifications=job.preferred_qualifications,
+        responsibilities=job.responsibilities,
+    )
+    return AiRubricContextOut(
+        source_mode=context.source_mode,
+        required_qualifications=context.required_qualifications,
+        preferred_qualifications=context.preferred_qualifications,
+        responsibilities=context.responsibilities,
+        excluded_headings=context.excluded_headings,
+        warnings=context.warnings,
+    )
 
 
 @router.post("/{job_id}/rubric/ai-draft", response_model=AiRubricDraftOut)
 async def preview_ai_rubric(
-    description: str = Depends(_load_ai_job_description),
+    context: JdScoringContext = Depends(_load_ai_scoring_context),
 ) -> AiRubricDraftOut:
-    """Generate a preview from the saved JD. Saving and approval use separate endpoints."""
-    return await generate_rubric_draft(description, get_settings())
+    """Generate a grounded preview from structured/confirmed scoring requirements."""
+    return await generate_rubric_draft(context, get_settings())
 
 
 @router.put("/{job_id}/rubric", response_model=JobDetailOut, status_code=status.HTTP_200_OK)

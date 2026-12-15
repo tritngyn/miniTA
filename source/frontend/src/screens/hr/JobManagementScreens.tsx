@@ -181,9 +181,21 @@ interface JobFormValues {
   location: string;
   employmentType: string;
   description: string;
+  requiredQualifications: string;
+  preferredQualifications: string;
+  responsibilities: string;
 }
 
-const emptyForm: JobFormValues = { title: '', department: 'Engineering', location: '', employmentType: 'Full-time', description: '' };
+const emptyForm: JobFormValues = {
+  title: '',
+  department: 'Engineering',
+  location: '',
+  employmentType: 'Full-time',
+  description: '',
+  requiredQualifications: '',
+  preferredQualifications: '',
+  responsibilities: '',
+};
 const departments = ['Design', 'Engineering', 'Marketing', 'Operations', 'Sales'];
 const employmentTypes = ['Full-time', 'Part-time', 'Contract', 'Internship'];
 
@@ -215,7 +227,16 @@ export function ProductJobForm() {
     jobsApi.get(jobId).then((result) => {
       if (!active) return;
       setJob(result);
-      setForm({ title: result.title, department: result.department, location: result.location, employmentType: result.employmentType, description: result.description });
+      setForm({
+        title: result.title,
+        department: result.department,
+        location: result.location,
+        employmentType: result.employmentType,
+        description: result.description,
+        requiredQualifications: result.requiredQualifications ?? '',
+        preferredQualifications: result.preferredQualifications ?? '',
+        responsibilities: result.responsibilities ?? '',
+      });
     }).catch((cause: unknown) => {
       if (active) setError(errorMessage(cause));
     }).finally(() => {
@@ -254,6 +275,9 @@ export function ProductJobForm() {
       location: form.location.trim(),
       employmentType: form.employmentType.trim(),
       description: form.description.trim(),
+      requiredQualifications: form.requiredQualifications.trim() || null,
+      preferredQualifications: form.preferredQualifications.trim() || null,
+      responsibilities: form.responsibilities.trim() || null,
     };
     try {
       if (isNew) {
@@ -262,7 +286,16 @@ export function ProductJobForm() {
       } else if (jobId) {
         const updated = await jobsApi.update(jobId, body, csrfToken);
         setJob(updated);
-        setForm({ title: updated.title, department: updated.department, location: updated.location, employmentType: updated.employmentType, description: updated.description });
+        setForm({
+          title: updated.title,
+          department: updated.department,
+          location: updated.location,
+          employmentType: updated.employmentType,
+          description: updated.description,
+          requiredQualifications: updated.requiredQualifications ?? '',
+          preferredQualifications: updated.preferredQualifications ?? '',
+          responsibilities: updated.responsibilities ?? '',
+        });
         setNotice('Job details saved. The job status and rubric were not changed.');
       }
     } catch (cause) {
@@ -300,8 +333,49 @@ export function ProductJobForm() {
             <Field id="job-location" label="Location" required value={form.location} disabled={saving} onChange={(event) => setForm({ ...form, location: event.target.value })} error={Boolean(locationError || fieldErrors.location)} helperText={locationError ?? fieldErrors.location} />
           </div>
         </Section>
-        <Section title="Job description" description="The job description shown with the posting." id="job-description">
+        <Section title="Job description" description="Full public posting content (company overview, role details, benefits, how to apply)." id="job-description">
           <Field id="job-description-input" label="Job description" required multiline minRows={8} value={form.description} disabled={saving} onChange={(event) => setForm({ ...form, description: event.target.value })} error={Boolean(descriptionError || fieldErrors.description)} helperText={descriptionError ?? fieldErrors.description} />
+        </Section>
+        <Section
+          title="Scoring requirements (for AI rubric)"
+          description="Optional structured sections sent to the AI rubric assistant so company overview, benefits, and application instructions never distort scoring criteria."
+          id="job-scoring-requirements"
+        >
+          <div style={{ display: 'grid', gap: 16 }}>
+            <Field
+              id="job-required-qualifications"
+              label="Required qualifications"
+              multiline
+              minRows={4}
+              value={form.requiredQualifications}
+              disabled={saving}
+              onChange={(event) => setForm({ ...form, requiredQualifications: event.target.value })}
+              error={Boolean(fieldErrors.requiredQualifications)}
+              helperText={fieldErrors.requiredQualifications ?? 'Must-have skills and explicit duration requirements.'}
+            />
+            <Field
+              id="job-preferred-qualifications"
+              label="Preferred qualifications"
+              multiline
+              minRows={3}
+              value={form.preferredQualifications}
+              disabled={saving}
+              onChange={(event) => setForm({ ...form, preferredQualifications: event.target.value })}
+              error={Boolean(fieldErrors.preferredQualifications)}
+              helperText={fieldErrors.preferredQualifications ?? 'Nice-to-have skills or bonus qualifications.'}
+            />
+            <Field
+              id="job-responsibilities"
+              label="Responsibilities (context only)"
+              multiline
+              minRows={3}
+              value={form.responsibilities}
+              disabled={saving}
+              onChange={(event) => setForm({ ...form, responsibilities: event.target.value })}
+              error={Boolean(fieldErrors.responsibilities)}
+              helperText={fieldErrors.responsibilities ?? 'Used only to interpret requirements, not to invent standalone mandatory criteria.'}
+            />
+          </div>
         </Section>
         {error && !apiError ? <Alert severity="error" role="alert" sx={{ mb: 2 }}>{error}</Alert> : null}
         <div style={{ display: 'flex', gap: 10, marginTop: 24 }}>
@@ -530,6 +604,29 @@ export function ProductJobDetail() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}><JobStatusBadge status={job.status} /><span style={{ color: tokens.textSecondary, fontSize: 13 }}>Last updated: {jobDetailDate(job)}</span></div>
               <h2 style={{ margin: '0 0 8px', fontSize: 17, fontWeight: 600 }}>Job description</h2>
               <p style={{ whiteSpace: 'pre-wrap', margin: 0, lineHeight: 1.7, color: tokens.textSecondary }}>{job.description}</p>
+              {(job.requiredQualifications || job.preferredQualifications || job.responsibilities) ? (
+                <div style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${tokens.border}`, display: 'grid', gap: 12 }}>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Structured scoring requirements</h3>
+                  {job.requiredQualifications ? (
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600 }}>Required qualifications</div>
+                      <p style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0', fontSize: 13.5, lineHeight: 1.6, color: tokens.textSecondary }}>{job.requiredQualifications}</p>
+                    </div>
+                  ) : null}
+                  {job.preferredQualifications ? (
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600 }}>Preferred qualifications</div>
+                      <p style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0', fontSize: 13.5, lineHeight: 1.6, color: tokens.textSecondary }}>{job.preferredQualifications}</p>
+                    </div>
+                  ) : null}
+                  {job.responsibilities ? (
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600 }}>Responsibilities (context only)</div>
+                      <p style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0', fontSize: 13.5, lineHeight: 1.6, color: tokens.textSecondary }}>{job.responsibilities}</p>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               {job.status === 'Draft' ? <Button sx={{ mt: 2 }} variant="contained" onClick={requestPublish} disabled={publishing || !canRequestPublish}>
                 {publishing ? 'Publishing…' : 'Publish job'}
               </Button> : null}
