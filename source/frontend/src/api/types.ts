@@ -5,6 +5,8 @@ export interface StaffUser {
   name: string;
   email: string;
   role: StaffRole;
+  workspaceId?: string;
+  workspaceName?: string;
 }
 
 export interface SessionResponse {
@@ -15,6 +17,52 @@ export interface SessionResponse {
 export interface LoginRequest {
   email: string;
   password: string;
+}
+
+export interface SignupRequest {
+  fullName: string;
+  email: string;
+  password: string;
+  workspaceName: string;
+}
+
+export interface InviteSignupRequest {
+  token: string;
+  fullName: string;
+  password: string;
+}
+
+export type InvitationStatus = 'Pending' | 'Accepted' | 'Expired' | 'Revoked';
+
+export interface InvitationPreviewResponse {
+  email: string;
+  role: StaffRole;
+  workspaceName: string;
+  expiresAt: string;
+}
+
+export interface InvitationCreateRequest {
+  email: string;
+  role: StaffRole;
+  expiresInHours?: number;
+  sendEmail?: boolean;
+}
+
+export interface InvitationSummaryResponse {
+  id: string;
+  email: string;
+  role: StaffRole;
+  status: InvitationStatus;
+  expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+export interface InvitationCreatedResponse extends InvitationSummaryResponse {
+  inviteToken: string;
+  invitePath: string;
+  emailDeliveryStatus: 'Sent' | 'Skipped' | 'Failed';
 }
 
 export interface LogoutResponse {

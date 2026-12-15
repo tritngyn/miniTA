@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useLocation } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { authApi } from '../api/auth';
-import type { LoginRequest, SessionResponse, StaffUser } from '../api/types';
+import type { InviteSignupRequest, LoginRequest, SessionResponse, SignupRequest, StaffUser } from '../api/types';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'error';
 
@@ -16,6 +16,8 @@ interface AuthState {
 interface AuthContextValue extends AuthState {
   refreshSession: () => Promise<void>;
   login: (credentials: LoginRequest) => Promise<SessionResponse>;
+  signup: (input: SignupRequest) => Promise<SessionResponse>;
+  acceptInvite: (input: InviteSignupRequest) => Promise<SessionResponse>;
   logout: () => Promise<void>;
 }
 
@@ -52,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const publicRoute = location.pathname === '/' || location.pathname === '/gallery' ||
+      location.pathname === '/signup' ||
       location.pathname.startsWith('/screens/') || location.pathname.startsWith('/public/') ||
       location.pathname.startsWith('/candidate/');
     if (publicRoute) {
@@ -88,6 +91,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const signup = useCallback(async (input: SignupRequest) => {
+    const session = await authApi.signup(input);
+    sessionCheckStarted.current = true;
+    setState(authenticatedState(session));
+    return session;
+  }, []);
+
+  const acceptInvite = useCallback(async (input: InviteSignupRequest) => {
+    const session = await authApi.acceptInvite(input);
+    sessionCheckStarted.current = true;
+    setState(authenticatedState(session));
+    return session;
+  }, []);
+
   const logout = useCallback(async () => {
     if (!state.csrfToken) {
       setState({ status: 'unauthenticated', user: null, csrfToken: null, error: null });
@@ -108,7 +125,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [state.csrfToken]);
 
-  const value = useMemo<AuthContextValue>(() => ({ ...state, refreshSession, login, logout }), [state, refreshSession, login, logout]);
+  const value = useMemo<AuthContextValue>(
+    () => ({ ...state, refreshSession, login, signup, acceptInvite, logout }),
+    [state, refreshSession, login, signup, acceptInvite, logout],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

@@ -5,7 +5,8 @@ import { RubricBuilder } from './screens/hr/RubricBuilder';
 import { ApplicationForm } from './screens/candidate/ApplicationForm';
 import { Gallery } from './gallery/Gallery';
 import { PlaceholderScreen } from './screens/Placeholder';
-import { LoginScreen, AccessDeniedScreen } from './screens/auth/AuthScreens';
+import { LoginScreen, AccessDeniedScreen, SignupScreen } from './screens/auth/AuthScreens';
+import { TeamInvitations } from './screens/hr/TeamInvitations';
 import { JobForm } from './screens/hr/JobForm';
 import { JobList } from './screens/hr/JobList';
 import { JobDetail } from './screens/hr/JobDetail';
@@ -134,6 +135,8 @@ export default function App() {
       <Route path="/gallery" element={<Gallery />} />
       <Route path="/screens/:screenId" element={<ScreenHost />} />
       <Route path="/login" element={<ScreenHost screenId="SCR-01" />} />
+      <Route path="/signup" element={<SignupScreen />} />
+      <Route path="/team" element={<ProtectedRoute roles={['Recruiter']}><TeamInvitations /></ProtectedRoute>} />
       <Route path="/access-denied" element={<StaffRoute screenId="SCR-03" />} />
       <Route path="/dashboard" element={<StaffRoute screenId="SCR-21" roles={['Recruiter']} />} />
       <Route path="/jobs" element={<StaffRoute screenId="SCR-06" roles={['Recruiter']} />} />

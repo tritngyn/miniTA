@@ -55,7 +55,13 @@ def _unique_slug(db: Session, base_text: str) -> str:
     return f"{candidate}-{uuid.uuid4().hex[:6]}"
 
 
-def _load_job_or_404(db: Session, job_id: str, *, lock: bool = False) -> Job:
+def _load_job_or_404(
+    db: Session,
+    job_id: str,
+    *,
+    workspace_id: str | None = None,
+    lock: bool = False,
+) -> Job:
     stmt = (
         select(Job)
         .options(
@@ -64,6 +70,8 @@ def _load_job_or_404(db: Session, job_id: str, *, lock: bool = False) -> Job:
         )
         .where(Job.id == job_id)
     )
+    if workspace_id is not None:
+        stmt = stmt.where(Job.workspace_id == workspace_id)
     if lock:
         stmt = stmt.with_for_update(of=Job).execution_options(populate_existing=True)
     job = db.scalar(stmt)
@@ -85,10 +93,14 @@ def _require_draft_job(job: Job) -> None:
         )
 
 
-def _active_hiring_managers():
+def _active_hiring_managers(workspace_id: str):
     return (
         select(StaffUser)
-        .where(StaffUser.role == "HiringManager", StaffUser.is_active.is_(True))
+        .where(
+            StaffUser.workspace_id == workspace_id,
+            StaffUser.role == "HiringManager",
+            StaffUser.is_active.is_(True),
+        )
         .order_by(StaffUser.full_name, StaffUser.id)
     )
 
@@ -161,6 +173,7 @@ def list_jobs(
             selectinload(Job.screening_questions),
             selectinload(Job.rubric).selectinload(Rubric.criteria),
         )
+        .where(Job.workspace_id == auth.user.workspace_id)
         .order_by(Job.created_at.desc())
     )
     if auth.user.role == "HiringManager":
@@ -183,6 +196,7 @@ def create_job(
 
     job = Job(
         id=job_id,
+        workspace_id=auth.user.workspace_id,
         slug=slug,
         title=payload.title.strip(),
         department=payload.department.strip(),
@@ -220,10 +234,13 @@ def create_job(
 
 @router.get("/hiring-managers", response_model=list[AssignedManagerOut])
 def list_hiring_managers(
-    _: AuthContext = Depends(require_recruiter),
+    auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> list[AssignedManagerOut]:
-    return [_manager_out(manager) for manager in db.scalars(_active_hiring_managers())]
+    return [
+        _manager_out(manager)
+        for manager in db.scalars(_active_hiring_managers(auth.user.workspace_id))
+    ]
 
 
 @router.get("/{job_id}", response_model=JobDetailOut, status_code=status.HTTP_200_OK)
@@ -232,8 +249,8 @@ def get_job_detail(
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
-    """Return full job detail for Recruiter or an assigned HiringManager."""
-    job = _load_job_or_404(db, job_id)
+    """Return full job detail for Recruiter or an assigned HiringManager in the same workspace."""
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id)
     if auth.user.role == "HiringManager":
         assigned = db.scalar(
             select(JobAssignment.id).where(
@@ -254,11 +271,11 @@ def get_job_detail(
 def update_draft_job(
     job_id: str,
     payload: JobUpdateIn,
-    _: AuthContext = Depends(require_recruiter),
+    auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
     """Update fields or screening prompts of a Draft job."""
-    job = _load_job_or_404(db, job_id, lock=True)
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     _require_draft_job(job)
 
     if payload.title is not None:
@@ -304,10 +321,10 @@ def set_job_assignments(
 ) -> JobDetailOut:
     """Replace Hiring Manager assignments and record the change atomically."""
     # Serialize replacements so each history entry starts from the previous committed set.
-    job = _load_job_or_404(db, job_id, lock=True)
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     requested_ids = set(payload.hiring_manager_ids)
     managers = db.scalars(
-        _active_hiring_managers().where(StaffUser.id.in_(requested_ids))
+        _active_hiring_managers(auth.user.workspace_id).where(StaffUser.id.in_(requested_ids))
     ).all() if requested_ids else []
     if len(managers) != len(requested_ids):
         raise AppError(
@@ -355,10 +372,13 @@ def set_job_assignments(
 @router.get("/{job_id}/assignment-history", response_model=list[JobAssignmentChangeOut])
 def list_assignment_history(
     job_id: str,
-    _: AuthContext = Depends(require_recruiter),
+    auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> list[JobAssignmentChangeOut]:
-    if db.get(Job, job_id) is None:
+    job = db.scalar(
+        select(Job.id).where(Job.id == job_id, Job.workspace_id == auth.user.workspace_id)
+    )
+    if job is None:
         raise AppError(status_code=404, code="JOB_NOT_FOUND", message="Job was not found.")
     changes = db.scalars(
         select(JobAssignmentChange)
@@ -379,10 +399,10 @@ def list_assignment_history(
 
 def _load_ai_job_description(
     job_id: str,
-    _: AuthContext = Depends(require_recruiter),
+    auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> str:
-    job = _load_job_or_404(db, job_id)
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id)
     _require_draft_job(job)
     description = job.description.strip()
     db.rollback()
@@ -408,11 +428,11 @@ async def preview_ai_rubric(
 def update_rubric(
     job_id: str,
     payload: RubricUpdateIn,
-    _: AuthContext = Depends(require_recruiter),
+    auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
     """Update rubric criteria on a Draft job; resets Approved rubric back to Draft."""
-    job = _load_job_or_404(db, job_id, lock=True)
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     _require_draft_job(job)
 
     rubric = job.rubric
@@ -466,7 +486,7 @@ def approve_rubric(
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
     """Approve a Draft job's rubric when criteria weights sum to exactly 100.00."""
-    job = _load_job_or_404(db, job_id, lock=True)
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     _require_draft_job(job)
 
     rubric = job.rubric
@@ -511,11 +531,11 @@ def approve_rubric(
 )
 def publish_job(
     job_id: str,
-    _: AuthContext = Depends(require_recruiter),
+    auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> JobPublishOut:
     """Publish a Draft job after verifying title, JD, and an Approved 100.00 rubric."""
-    job = _load_job_or_404(db, job_id, lock=True)
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     _require_draft_job(job)
 
     rubric = job.rubric
@@ -559,11 +579,11 @@ def publish_job(
 @router.post("/{job_id}/close", response_model=JobDetailOut)
 def close_job(
     job_id: str,
-    _: AuthContext = Depends(require_recruiter),
+    auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
     """Close a published job while preserving its public link and applications."""
-    job = _load_job_or_404(db, job_id, lock=True)
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     if job.status == "Closed":
         raise AppError(409, "JOB_ALREADY_CLOSED", "This job is already closed.")
     if job.status != "Published":
