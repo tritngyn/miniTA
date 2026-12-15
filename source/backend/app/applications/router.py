@@ -138,11 +138,19 @@ def submit_application(
     application_id = f"app_{uuid4().hex}"
     reference_code = f"APP-{now.year}-{uuid4().hex.upper()}"
     cv_key = f"{uuid4().hex}.pdf"
+    job_snapshot = {
+        "title": job.title,
+        "department": job.department,
+        "location": job.location,
+        "employmentType": job.employment_type,
+        "description": job.description,
+    }
     submission = insert(Application).values(
         id=application_id, reference_code=reference_code,
         job_id=job.id, rubric_id=active_rubric.id, full_name=full_name,
         email=email, email_normalized=normalized_email, phone=phone,
-        answers=snapshot_answers(job, answers), consented_at=now,
+        answers=snapshot_answers(job, answers), job_snapshot=job_snapshot,
+        consented_at=now,
         cv_key=cv_key, cv_filename=filename, cv_size=len(content),
     ).on_conflict_do_nothing(
         index_elements=[Application.job_id, Application.email_normalized],

@@ -54,8 +54,9 @@ export function ProductApplicationSubmitted() {
             The status email is queued for processing. Queued does not mean it has been sent or delivered.
           </p>
         </Surface>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 20 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 20 }}>
           <Button variant="outlined" component={RouterLink} to="/">Return to miniTA</Button>
+          <Button variant="text" component={RouterLink} to="/candidate/tracking/unavailable">Recover tracking link</Button>
         </div>
       </div>
     </CandidateShell>
