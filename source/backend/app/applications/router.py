@@ -117,14 +117,21 @@ def submit_application(
     job = db.scalar(
         select(Job)
         .where(Job.slug == slug, Job.status.in_(("Published", "Closed")))
-        .options(selectinload(Job.screening_questions), selectinload(Job.rubric))
+        .options(
+            selectinload(Job.screening_questions),
+            selectinload(Job.active_rubric),
+            selectinload(Job.rubrics),
+        )
         .with_for_update(read=True)
     )
     if job is None:
         raise AppError(404, "JOB_NOT_FOUND", "Public job was not found.")
     if job.status == "Closed":
         raise AppError(409, "JOB_CLOSED", "This job no longer accepts applications.")
-    if job.rubric is None or job.rubric.status != "Approved":
+    active_rubric = job.active_rubric or next(
+        (r for r in reversed(job.rubrics) if r.status == "Approved"), None
+    )
+    if active_rubric is None or active_rubric.status != "Approved":
         raise AppError(409, "JOB_NOT_ACCEPTING_APPLICATIONS", "This job cannot accept applications.")
 
     now = datetime.now(timezone.utc)
@@ -133,7 +140,7 @@ def submit_application(
     cv_key = f"{uuid4().hex}.pdf"
     submission = insert(Application).values(
         id=application_id, reference_code=reference_code,
-        job_id=job.id, rubric_id=job.rubric.id, full_name=full_name,
+        job_id=job.id, rubric_id=active_rubric.id, full_name=full_name,
         email=email, email_normalized=normalized_email, phone=phone,
         answers=snapshot_answers(job, answers), consented_at=now,
         cv_key=cv_key, cv_filename=filename, cv_size=len(content),

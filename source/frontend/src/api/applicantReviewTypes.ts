@@ -24,6 +24,7 @@ export interface ApplicantSummary {
   submittedAt: string;
   matchState: MatchState;
   matchScore: number | null;
+  rubricVersion?: number;
 }
 
 export interface ApplicantListResponse {

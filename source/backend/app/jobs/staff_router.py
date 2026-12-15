@@ -3,7 +3,7 @@ from decimal import Decimal
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -32,6 +32,8 @@ from app.jobs.staff_schemas import (
     JobPublishOut,
     JobUpdateIn,
     RubricCriterionOut,
+    RubricDraftApproveIn,
+    RubricDraftUpdateIn,
     RubricOut,
     RubricUpdateIn,
     ScreeningQuestionOut,
@@ -59,19 +61,19 @@ def _load_job_or_404(
     db: Session,
     job_id: str,
     *,
-    workspace_id: str | None = None,
+    workspace_id: str,
     lock: bool = False,
 ) -> Job:
     stmt = (
         select(Job)
         .options(
             selectinload(Job.screening_questions),
-            selectinload(Job.rubric).selectinload(Rubric.criteria),
+            selectinload(Job.active_rubric).selectinload(Rubric.criteria),
+            selectinload(Job.draft_rubric).selectinload(Rubric.criteria),
+            selectinload(Job.rubrics).selectinload(Rubric.criteria),
         )
-        .where(Job.id == job_id)
+        .where(Job.id == job_id, Job.workspace_id == workspace_id)
     )
-    if workspace_id is not None:
-        stmt = stmt.where(Job.workspace_id == workspace_id)
     if lock:
         stmt = stmt.with_for_update(of=Job).execution_options(populate_existing=True)
     job = db.scalar(stmt)
@@ -90,6 +92,74 @@ def _require_draft_job(job: Job) -> None:
             status_code=status.HTTP_409_CONFLICT,
             code="JOB_NOT_DRAFT",
             message="Only Draft jobs can be modified.",
+        )
+
+
+def _require_published_job_for_rubric_draft(job: Job) -> None:
+    if job.status == "Closed":
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="JOB_CLOSED",
+            message="Closed jobs cannot edit their rubric.",
+        )
+    if job.status != "Published":
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="JOB_NOT_PUBLISHED",
+            message="Rubric drafts are only available for Published jobs.",
+        )
+
+
+def _serialize_rubric(rubric: Rubric | None) -> RubricOut | None:
+    if rubric is None:
+        return None
+    return RubricOut(
+        id=rubric.id,
+        version_number=rubric.version_number,
+        revision=rubric.revision,
+        status=rubric.status,
+        approved_at=rubric.approved_at,
+        criteria=[
+            RubricCriterionOut(
+                id=c.id,
+                name=c.name,
+                criterion_type=c.criterion_type,
+                weight=f"{Decimal(c.weight):.2f}",
+                min_months=c.min_months,
+                aliases=c.aliases,
+                display_order=c.display_order,
+            )
+            for c in rubric.criteria
+        ],
+    )
+
+
+def _validate_rubric_for_approval(rubric: Rubric | None) -> None:
+    if rubric is None or not rubric.criteria:
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="RUBRIC_INCOMPLETE",
+            message="Rubric must have at least one criterion before approval.",
+            field_errors={"criteria": "At least one criterion is required."},
+        )
+
+    total_weight = sum((Decimal(c.weight) for c in rubric.criteria), Decimal("0.00"))
+    if any(Decimal(c.weight) <= Decimal("0.00") for c in rubric.criteria):
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="RUBRIC_WEIGHT_INVALID",
+            message="All criterion weights must be positive.",
+            field_errors={"criteria": "Each criterion weight must be greater than 0."},
+        )
+
+    if total_weight != EXPECTED_RUBRIC_TOTAL:
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="RUBRIC_WEIGHT_SUM_INVALID",
+            message="Criterion weights must sum to exactly 100.00.",
+            field_errors={
+                "criteria": f"Total weight is {total_weight:.2f}, expected 100.00."
+            },
         )
 
 
@@ -117,25 +187,12 @@ def _serialize_job(db: Session, job: Job) -> JobDetailOut:
         .order_by(StaffUser.full_name, StaffUser.id)
     ).all()
 
-    rubric_out: RubricOut | None = None
-    if job.rubric is not None:
-        rubric_out = RubricOut(
-            id=job.rubric.id,
-            status=job.rubric.status,
-            approved_at=job.rubric.approved_at,
-            criteria=[
-                RubricCriterionOut(
-                    id=c.id,
-                    name=c.name,
-                    criterion_type=c.criterion_type,
-                    weight=f"{Decimal(c.weight):.2f}",
-                    min_months=c.min_months,
-                    aliases=c.aliases,
-                    display_order=c.display_order,
-                )
-                for c in job.rubric.criteria
-            ],
-        )
+    primary_rubric = (
+        job.active_rubric or job.rubric
+        if job.status in ("Published", "Closed")
+        else job.active_rubric or job.draft_rubric or job.rubric
+    )
+    draft_rubric = job.draft_rubric if job.status == "Published" else None
 
     return JobDetailOut(
         id=job.id,
@@ -157,7 +214,8 @@ def _serialize_job(db: Session, job: Job) -> JobDetailOut:
             )
             for q in job.screening_questions
         ],
-        rubric=rubric_out,
+        rubric=_serialize_rubric(primary_rubric),
+        draft_rubric=_serialize_rubric(draft_rubric),
     )
 
 
@@ -171,7 +229,9 @@ def list_jobs(
         select(Job)
         .options(
             selectinload(Job.screening_questions),
-            selectinload(Job.rubric).selectinload(Rubric.criteria),
+            selectinload(Job.active_rubric).selectinload(Rubric.criteria),
+            selectinload(Job.draft_rubric).selectinload(Rubric.criteria),
+            selectinload(Job.rubrics).selectinload(Rubric.criteria),
         )
         .where(Job.workspace_id == auth.user.workspace_id)
         .order_by(Job.created_at.desc())
@@ -209,13 +269,16 @@ def create_job(
     db.add(job)
     db.flush()
 
-    db.add(
-        Rubric(
-            id=f"rubric_{uuid.uuid4().hex[:12]}",
-            job_id=job.id,
-            status="Draft",
-        )
+    initial_rubric = Rubric(
+        id=f"rubric_{uuid.uuid4().hex[:12]}",
+        job_id=job.id,
+        version_number=1,
+        revision=1,
+        status="Draft",
     )
+    db.add(initial_rubric)
+    db.flush()
+    job.draft_rubric_id = initial_rubric.id
 
     for idx, q in enumerate(payload.screening_questions, start=1):
         db.add(
@@ -229,7 +292,7 @@ def create_job(
         )
 
     db.commit()
-    return _serialize_job(db, _load_job_or_404(db, job.id))
+    return _serialize_job(db, _load_job_or_404(db, job.id, workspace_id=auth.user.workspace_id))
 
 
 @router.get("/hiring-managers", response_model=list[AssignedManagerOut])
@@ -305,7 +368,7 @@ def update_draft_job(
 
     job.updated_at = datetime.now(timezone.utc)
     db.commit()
-    return _serialize_job(db, _load_job_or_404(db, job.id))
+    return _serialize_job(db, _load_job_or_404(db, job.id, workspace_id=auth.user.workspace_id))
 
 
 @router.put(
@@ -403,7 +466,8 @@ def _load_ai_job_description(
     db: Session = Depends(get_db),
 ) -> str:
     job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id)
-    _require_draft_job(job)
+    if job.status != "Draft" and not (job.status == "Published" and job.draft_rubric is not None):
+        _require_draft_job(job)
     description = job.description.strip()
     db.rollback()
 
@@ -435,20 +499,31 @@ def update_rubric(
     job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     _require_draft_job(job)
 
-    rubric = job.rubric
+    rubric = job.draft_rubric or job.active_rubric or job.rubric
     if rubric is None:
         rubric = Rubric(
             id=f"rubric_{uuid.uuid4().hex[:12]}",
             job_id=job.id,
+            version_number=1,
+            revision=1,
             status="Draft",
         )
         db.add(rubric)
         db.flush()
+    elif payload.expected_revision is not None and rubric.revision != payload.expected_revision:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RUBRIC_REVISION_CONFLICT",
+            message="This rubric was updated by another request. Reload and try again.",
+        )
 
     # PA5 rule: editing an approved rubric on a Draft job resets it to Draft.
     rubric.status = "Draft"
     rubric.approved_by_id = None
     rubric.approved_at = None
+    rubric.revision += 1
+    job.draft_rubric_id = rubric.id
+    job.active_rubric_id = None
     previous_aliases = {(c.id, c.name, c.criterion_type): c.aliases for c in rubric.criteria}
     rubric.criteria.clear()
     db.flush()
@@ -472,7 +547,7 @@ def update_rubric(
         )
 
     db.commit()
-    return _serialize_job(db, _load_job_or_404(db, job.id))
+    return _serialize_job(db, _load_job_or_404(db, job.id, workspace_id=auth.user.workspace_id))
 
 
 @router.post(
@@ -489,39 +564,214 @@ def approve_rubric(
     job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     _require_draft_job(job)
 
-    rubric = job.rubric
-    if rubric is None or not rubric.criteria:
-        raise AppError(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            code="RUBRIC_INCOMPLETE",
-            message="Rubric must have at least one criterion before approval.",
-            field_errors={"criteria": "At least one criterion is required."},
-        )
-
-    total_weight = sum((Decimal(c.weight) for c in rubric.criteria), Decimal("0.00"))
-    if any(Decimal(c.weight) <= Decimal("0.00") for c in rubric.criteria):
-        raise AppError(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            code="RUBRIC_WEIGHT_INVALID",
-            message="All criterion weights must be positive.",
-            field_errors={"criteria": "Each criterion weight must be greater than 0."},
-        )
-
-    if total_weight != EXPECTED_RUBRIC_TOTAL:
-        raise AppError(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            code="RUBRIC_WEIGHT_SUM_INVALID",
-            message="Criterion weights must sum to exactly 100.00.",
-            field_errors={
-                "criteria": f"Total weight is {total_weight:.2f}, expected 100.00."
-            },
-        )
+    rubric = job.draft_rubric or job.active_rubric or job.rubric
+    _validate_rubric_for_approval(rubric)
 
     rubric.status = "Approved"
     rubric.approved_by_id = auth.user.id
     rubric.approved_at = datetime.now(timezone.utc)
+    rubric.revision += 1
+    job.active_rubric_id = rubric.id
+    job.draft_rubric_id = None
     db.commit()
-    return _serialize_job(db, _load_job_or_404(db, job.id))
+    return _serialize_job(db, _load_job_or_404(db, job.id, workspace_id=auth.user.workspace_id))
+
+
+@router.post(
+    "/{job_id}/rubric/draft",
+    response_model=JobDetailOut,
+    status_code=status.HTTP_200_OK,
+)
+def start_published_rubric_draft(
+    job_id: str,
+    auth: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> JobDetailOut:
+    """Create (or return existing) edit draft cloned from the active rubric on a Published job."""
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
+    _require_published_job_for_rubric_draft(job)
+
+    if job.draft_rubric is not None:
+        return _serialize_job(db, job)
+
+    active_rubric = job.active_rubric or job.rubric
+    if active_rubric is None or active_rubric.status != "Approved":
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RUBRIC_NOT_FOUND",
+            message="Published job does not have an approved active rubric to clone.",
+        )
+
+    next_version = max((r.version_number for r in job.rubrics), default=0) + 1
+    draft = Rubric(
+        id=f"rubric_{uuid.uuid4().hex[:12]}",
+        job_id=job.id,
+        version_number=next_version,
+        revision=1,
+        status="Draft",
+    )
+    db.add(draft)
+    db.flush()
+
+    for idx, criterion in enumerate(active_rubric.criteria, start=1):
+        draft.criteria.append(
+            RubricCriterion(
+                id=f"crit_{uuid.uuid4().hex[:12]}",
+                rubric_id=draft.id,
+                name=criterion.name,
+                criterion_type=criterion.criterion_type,
+                weight=Decimal(criterion.weight).quantize(Decimal("0.01")),
+                min_months=criterion.min_months,
+                aliases=list(criterion.aliases or []),
+                display_order=criterion.display_order or idx,
+            )
+        )
+
+    job.draft_rubric_id = draft.id
+    db.commit()
+    return _serialize_job(db, _load_job_or_404(db, job.id, workspace_id=auth.user.workspace_id))
+
+
+@router.put(
+    "/{job_id}/rubric/draft",
+    response_model=JobDetailOut,
+    status_code=status.HTTP_200_OK,
+)
+def update_published_rubric_draft(
+    job_id: str,
+    payload: RubricDraftUpdateIn,
+    auth: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> JobDetailOut:
+    """Save edits to a Published job's rubric draft while keeping the active rubric immutable."""
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
+    _require_published_job_for_rubric_draft(job)
+
+    draft = job.draft_rubric
+    if draft is None or draft.revision != payload.expected_revision:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RUBRIC_REVISION_CONFLICT",
+            message=(
+                "This rubric draft was modified, discarded, or applied by another request. "
+                "Reload the latest rubric before saving."
+            ),
+        )
+
+    previous_aliases = {(c.id, c.name, c.criterion_type): c.aliases for c in draft.criteria}
+    existing_draft_ids = {c.id for c in draft.criteria}
+    draft.criteria.clear()
+    db.flush()
+
+    for idx, item in enumerate(payload.criteria, start=1):
+        name = item.name.strip()
+        aliases = (
+            item.aliases
+            if "aliases" in item.model_fields_set
+            else previous_aliases.get((item.id, name, item.criterion_type), [])
+        )
+        # Never reuse a criterion ID belonging to another (active/historical) rubric version.
+        criterion_id = item.id if item.id in existing_draft_ids else f"crit_{uuid.uuid4().hex[:12]}"
+        draft.criteria.append(
+            RubricCriterion(
+                id=criterion_id,
+                rubric_id=draft.id,
+                name=name,
+                aliases=aliases,
+                criterion_type=item.criterion_type,
+                weight=item.weight.quantize(Decimal("0.01")),
+                min_months=item.min_months,
+                display_order=item.display_order or idx,
+            )
+        )
+
+    draft.revision += 1
+    db.commit()
+    return _serialize_job(db, _load_job_or_404(db, job.id, workspace_id=auth.user.workspace_id))
+
+
+@router.delete(
+    "/{job_id}/rubric/draft",
+    response_model=JobDetailOut,
+    status_code=status.HTTP_200_OK,
+)
+def discard_published_rubric_draft(
+    job_id: str,
+    expected_revision: int | None = Query(default=None, ge=1, alias="expectedRevision"),
+    auth: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> JobDetailOut:
+    """Discard a Published job's unapproved rubric draft without affecting the active rubric."""
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
+    _require_published_job_for_rubric_draft(job)
+
+    draft = job.draft_rubric
+    if draft is None:
+        if expected_revision is not None:
+            raise AppError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="RUBRIC_REVISION_CONFLICT",
+                message="This rubric draft was already discarded or applied.",
+            )
+        raise AppError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="RUBRIC_DRAFT_NOT_FOUND",
+            message="No edit draft exists for this job.",
+        )
+
+    if expected_revision is not None and draft.revision != expected_revision:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RUBRIC_REVISION_CONFLICT",
+            message="This rubric draft was modified by another request. Reload before discarding.",
+        )
+
+    job.draft_rubric = None
+    job.draft_rubric_id = None
+    db.flush()
+    db.delete(draft)
+    db.commit()
+    return _serialize_job(db, _load_job_or_404(db, job.id, workspace_id=auth.user.workspace_id))
+
+
+@router.post(
+    "/{job_id}/rubric/draft/approve",
+    response_model=JobDetailOut,
+    status_code=status.HTTP_200_OK,
+)
+def approve_published_rubric_draft(
+    job_id: str,
+    payload: RubricDraftApproveIn,
+    auth: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+) -> JobDetailOut:
+    """Approve and activate a Published job's draft rubric atomically for future applications."""
+    job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
+    _require_published_job_for_rubric_draft(job)
+
+    draft = job.draft_rubric
+    if draft is None or draft.revision != payload.expected_revision:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RUBRIC_REVISION_CONFLICT",
+            message=(
+                "This rubric draft was modified, discarded, or applied by another request. "
+                "Reload the latest rubric before approving."
+            ),
+        )
+
+    _validate_rubric_for_approval(draft)
+
+    now = datetime.now(timezone.utc)
+    draft.status = "Approved"
+    draft.approved_by_id = auth.user.id
+    draft.approved_at = now
+    draft.revision += 1
+    job.active_rubric_id = draft.id
+    job.draft_rubric_id = None
+    job.updated_at = now
+    db.commit()
+    return _serialize_job(db, _load_job_or_404(db, job.id, workspace_id=auth.user.workspace_id))
 
 
 @router.post(
@@ -538,7 +788,9 @@ def publish_job(
     job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     _require_draft_job(job)
 
-    rubric = job.rubric
+    rubric = job.active_rubric or (
+        job.rubric if job.rubric is not None and job.rubric.status == "Approved" else None
+    )
     total_weight = (
         sum((Decimal(c.weight) for c in rubric.criteria), Decimal("0.00"))
         if rubric is not None
@@ -562,6 +814,8 @@ def publish_job(
         )
 
     now = datetime.now(timezone.utc)
+    job.active_rubric_id = rubric.id
+    job.draft_rubric_id = None
     job.status = "Published"
     job.published_at = now
     job.updated_at = now
@@ -582,12 +836,19 @@ def close_job(
     auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
-    """Close a published job while preserving its public link and applications."""
+    """Close a published job while preserving its public link, active rubric, and applications."""
     job = _load_job_or_404(db, job_id, workspace_id=auth.user.workspace_id, lock=True)
     if job.status == "Closed":
         raise AppError(409, "JOB_ALREADY_CLOSED", "This job is already closed.")
     if job.status != "Published":
         raise AppError(409, "JOB_NOT_CLOSABLE", "Only published jobs can be closed.")
+
+    if job.draft_rubric is not None:
+        draft = job.draft_rubric
+        job.draft_rubric = None
+        job.draft_rubric_id = None
+        db.flush()
+        db.delete(draft)
 
     job.status = "Closed"
     job.closed_at = job.updated_at = datetime.now(timezone.utc)
