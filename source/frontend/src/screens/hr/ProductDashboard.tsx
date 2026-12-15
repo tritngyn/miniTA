@@ -12,15 +12,17 @@ import TableRow from '@mui/material/TableRow';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import { API_MODE } from '../../api/config';
 import { ApiError } from '../../api/client';
-import { getDashboard, type DashboardResponse } from '../../api/dashboard';
+import { getDashboard, getHiringManagerDashboard, type DashboardResponse, type HiringManagerDashboardResponse } from '../../api/dashboard';
 import { useAuth } from '../../auth/AuthProvider';
 import { HrShell } from '../../components/AppShell';
 import { Callout } from '../../components/Callout';
 import { EmptyState } from '../../components/EmptyState';
 import { Field } from '../../components/FormField';
 import { PageHeader, Section } from '../../components/PageHeader';
+import { JobStatusBadge } from '../../components/StatusBadge';
 import { Surface } from '../../components/Surface';
 import { DASHBOARD_STATUSES, summarizeDashboard, type DashboardDataset } from '../../data/dashboardMetrics';
+import { formatShortDate } from '../../data/store';
 import { tokens } from '../../theme';
 
 type DashboardLoad =
@@ -32,15 +34,237 @@ const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFracti
 const reportDate = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 
 export function ProductDashboard() {
+  const { user } = useAuth();
+  const isHiringManager = user?.role === 'HiringManager';
+
   return (
     <HrShell breadcrumb="Dashboard">
       <PageHeader
-        title="Recruitment dashboard"
-        description={API_MODE === 'mock' ? 'Demo data from the PA4 TC-25 fixture.' : undefined}
+        title={isHiringManager ? 'Hiring Manager dashboard' : 'Recruitment dashboard'}
+        description={
+          isHiringManager
+            ? 'Review shortlisted candidates and scorecard progress for jobs assigned to you.'
+            : API_MODE === 'mock'
+              ? 'Demo data from the PA4 TC-25 fixture.'
+              : undefined
+        }
         actions={<Button variant="outlined" component={RouterLink} to="/applicants">Open applicant inbox</Button>}
       />
-      {API_MODE === 'mock' ? <MockDashboard /> : <RealDashboard />}
+      {isHiringManager ? (
+        <HiringManagerDashboardView />
+      ) : API_MODE === 'mock' ? (
+        <MockDashboard />
+      ) : (
+        <RealDashboard />
+      )}
     </HrShell>
+  );
+}
+
+function HiringManagerDashboardView() {
+  const { refreshSession } = useAuth();
+  const [jobFilter, setJobFilter] = useState('all');
+  const [jobs, setJobs] = useState<JobOption[]>([]);
+  const [load, setLoad] = useState<
+    | { state: 'loading' }
+    | { state: 'error'; message: string }
+    | { state: 'ready'; data: HiringManagerDashboardResponse }
+  >({ state: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (API_MODE === 'mock') {
+      setLoad({
+        state: 'ready',
+        data: {
+          summary: { assignedJobCount: 0, shortlistedCount: 0, pendingScorecardCount: 0, reviewedByMeCount: 0 },
+          assignedJobs: [],
+          reviewQueue: [],
+        },
+      });
+      return;
+    }
+    const controller = new AbortController();
+    void getHiringManagerDashboard(jobFilter === 'all' ? null : jobFilter, controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (jobFilter === 'all') {
+          setJobs(data.assignedJobs.map(({ jobId, jobTitle }) => ({ id: jobId, title: jobTitle })));
+        }
+        setLoad({ state: 'ready', data });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setLoad({
+          state: 'error',
+          message: error instanceof Error ? error.message : 'Try loading the dashboard again.',
+        });
+        if (error instanceof ApiError && error.status === 401) void refreshSession();
+      });
+    return () => controller.abort();
+  }, [jobFilter, attempt, refreshSession]);
+
+  return (
+    <>
+      <DashboardJobFilter
+        jobFilter={jobFilter}
+        jobs={jobs}
+        onChange={(value) => {
+          if (value === jobFilter) return;
+          setLoad({ state: 'loading' });
+          setJobFilter(value);
+        }}
+      />
+      {load.state === 'loading' && <p role="status">Loading dashboard data…</p>}
+      {load.state === 'error' && (
+        <DashboardError
+          message={load.message}
+          onRetry={() => {
+            setLoad({ state: 'loading' });
+            setAttempt((current) => current + 1);
+          }}
+        />
+      )}
+      {load.state === 'ready' && (
+        <>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' },
+              gap: 2,
+              mt: 3,
+            }}
+          >
+            {[
+              { label: 'Assigned jobs', value: load.data.summary.assignedJobCount },
+              { label: 'Shortlisted candidates', value: load.data.summary.shortlistedCount },
+              { label: 'Awaiting my scorecard', value: load.data.summary.pendingScorecardCount },
+              { label: 'Reviewed by me', value: load.data.summary.reviewedByMeCount },
+            ].map((card) => (
+              <Surface key={card.label}>
+                <div style={{ fontSize: 13, color: tokens.textSecondary }}>{card.label}</div>
+                <div className="tabular" style={{ fontSize: 28, fontWeight: 600, marginTop: 6 }}>
+                  {card.value}
+                </div>
+              </Surface>
+            ))}
+          </Box>
+
+          <Section title="Assigned jobs" id="hm-dashboard-jobs">
+            {load.data.assignedJobs.length === 0 ? (
+              <EmptyState
+                icon={AssessmentOutlinedIcon}
+                title="No assigned jobs yet"
+                description="Jobs assigned to you by a Recruiter will appear here."
+              />
+            ) : (
+              <TableContainer
+                sx={{
+                  background: tokens.surface,
+                  border: `1px solid ${tokens.border}`,
+                  borderRadius: '10px',
+                }}
+              >
+                <Table size="small" aria-label="Assigned jobs">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Job</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell align="right">Shortlisted</TableCell>
+                      <TableCell align="right">Awaiting my scorecard</TableCell>
+                      <TableCell align="right">Reviewed by me</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {load.data.assignedJobs.map((job) => (
+                      <TableRow key={job.jobId}>
+                        <TableCell>
+                          <div style={{ fontWeight: 500 }}>{job.jobTitle}</div>
+                          <div style={{ fontSize: 12.5, color: tokens.textMuted }}>
+                            {job.department} · {job.location}
+                          </div>
+                        </TableCell>
+                        <TableCell><JobStatusBadge status={job.jobStatus} /></TableCell>
+                        <TableCell align="right" className="tabular">{job.shortlistedCount}</TableCell>
+                        <TableCell align="right" className="tabular">{job.pendingScorecardCount}</TableCell>
+                        <TableCell align="right" className="tabular">{job.reviewedByMeCount}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </Section>
+
+          <Section
+            title="Shortlisted review queue"
+            description="Only Shortlisted applicants for your assigned jobs are shown here."
+            id="hm-dashboard-queue"
+          >
+            {load.data.reviewQueue.length === 0 ? (
+              <EmptyState
+                icon={AssessmentOutlinedIcon}
+                title="No shortlisted candidates waiting"
+                description="Shortlisted applicants for your assigned jobs will appear here for scorecard review."
+              />
+            ) : (
+              <TableContainer
+                sx={{
+                  background: tokens.surface,
+                  border: `1px solid ${tokens.border}`,
+                  borderRadius: '10px',
+                }}
+              >
+                <Table size="small" aria-label="Shortlisted review queue">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Candidate</TableCell>
+                      <TableCell>Job</TableCell>
+                      <TableCell>Submitted</TableCell>
+                      <TableCell align="right">Matching score</TableCell>
+                      <TableCell>My scorecard</TableCell>
+                      <TableCell align="right">Action</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {load.data.reviewQueue.map((item) => (
+                      <TableRow key={item.applicationId} hover>
+                        <TableCell>
+                          <div style={{ fontWeight: 500 }}>{item.fullName}</div>
+                          <div style={{ fontSize: 12.5, color: tokens.textMuted }}>{item.referenceCode}</div>
+                        </TableCell>
+                        <TableCell>{item.jobTitle}</TableCell>
+                        <TableCell className="tabular">{formatShortDate(item.submittedAt)}</TableCell>
+                        <TableCell align="right" className="tabular">
+                          {item.matchState === 'Completed' && item.matchScore !== null
+                            ? `${item.matchScore}%`
+                            : 'N/A'}
+                        </TableCell>
+                        <TableCell>
+                          {item.hasMyScorecard ? item.myRecommendation ?? 'Submitted' : 'Pending review'}
+                        </TableCell>
+                        <TableCell align="right">
+                          <Box sx={{ display: 'inline-flex', gap: 1.5 }}>
+                            <RouterLink to={`/applicants/${encodeURIComponent(item.applicationId)}`}>
+                              Details
+                            </RouterLink>
+                            <RouterLink
+                              to={`/hiring-manager/applicants/${encodeURIComponent(item.applicationId)}/scorecard`}
+                            >
+                              Scorecard
+                            </RouterLink>
+                          </Box>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </Section>
+        </>
+      )}
+    </>
   );
 }
 

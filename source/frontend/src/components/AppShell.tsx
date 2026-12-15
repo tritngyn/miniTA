@@ -1,4 +1,4 @@
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import Button from '@mui/material/Button';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
@@ -34,6 +34,7 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
   const recruiter = auth.user?.role === 'Recruiter';
   const items = productRoute
     ? (recruiter ? navItems : [
+      { to: '/dashboard', label: 'Dashboard', icon: AssessmentOutlinedIcon },
       { to: '/applicants', label: 'Applicants', icon: BadgeOutlinedIcon },
     ])
     : navItems.slice(0, 3);
@@ -43,7 +44,7 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
     setSignOutError(null);
     try {
       await auth.logout();
-      navigate('/login', { replace: true });
+      navigate('/login', { replace: true, state: null });
     } catch (error) {
       setSignOutError(error instanceof Error ? error.message : 'Could not sign out. Try again.');
     } finally {
@@ -66,7 +67,21 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
         }}
       >
         <div style={{ padding: '22px 20px 18px' }}>
-          <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.01em', color: tokens.onNavy }}>miniTA</div>
+          <Link
+            to="/"
+            aria-label="miniTA home"
+            className="brand-home-link"
+            style={{
+              display: 'inline-block',
+              fontSize: 17,
+              fontWeight: 600,
+              letterSpacing: '-0.01em',
+              color: tokens.onNavy,
+              textDecoration: 'none',
+            }}
+          >
+            miniTA
+          </Link>
           <div style={{ fontSize: 12.5, color: tokens.onNavyMuted, marginTop: 2 }}>{auth.user?.workspaceName ?? 'Hiring workspace'}</div>
         </div>
 
@@ -164,7 +179,20 @@ export function CandidateShell({ children, breadcrumb }: { children: ReactNode; 
             gap: 16,
           }}
         >
-          <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.01em', color: tokens.onNavy }}>miniTA</span>
+          <Link
+            to="/"
+            aria-label="miniTA home"
+            className="brand-home-link"
+            style={{
+              fontSize: 17,
+              fontWeight: 600,
+              letterSpacing: '-0.01em',
+              color: tokens.onNavy,
+              textDecoration: 'none',
+            }}
+          >
+            miniTA
+          </Link>
           <span style={{ fontSize: 13.5, color: tokens.onNavyMuted }}>{breadcrumb ?? 'Candidate'}</span>
         </div>
       </header>
