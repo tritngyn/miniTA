@@ -673,6 +673,33 @@ def test_uncertain_resend_keeps_existing_link_and_does_not_retry(
     assert len(attempts) == 1
 
 
+def test_resend_commit_failure_keeps_delivery_unknown(
+    client, monkeypatch, resend_with_existing_link
+):
+    from sqlalchemy import event
+
+    reference, _, delivery_url, _, _ = resend_with_existing_link
+    resend_tokens = []
+    monkeypatch.setattr(
+        worker,
+        "send_tracking_email",
+        lambda _, recipient, token: resend_tokens.append(token),
+    )
+
+    with SessionLocal() as db:
+        @event.listens_for(db, "before_commit")
+        def fail_commit_after_send(session):
+            if resend_tokens:
+                session.flush()
+                raise RuntimeError("test: resend commit interrupted")
+
+        with pytest.raises(RuntimeError, match="test: resend commit interrupted"):
+            worker.process_initial_email(db, Settings(), reference)
+
+    assert len(resend_tokens) == 1
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Unknown"}
+
+
 def test_recovery_waits_for_resend_to_finish(
     client, monkeypatch, resend_with_existing_link
 ):
