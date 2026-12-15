@@ -580,14 +580,28 @@ export function ProductJobDetail() {
             <Surface>
               {hasRubric ? (
                 <>
-                  <div style={{ fontSize: 14.5, fontWeight: 500 }}>{job.rubric?.status}</div>
+                  <div style={{ fontSize: 14.5, fontWeight: 500 }}>
+                    {job.rubric?.status} · v{job.rubric?.versionNumber ?? 1}
+                    {job.draftRubric ? ` (Draft v${job.draftRubric.versionNumber} in progress)` : ''}
+                  </div>
                   <div style={{ fontSize: 13, color: tokens.textMuted, marginTop: 4 }}>
                     {job.rubric?.criteria.length ?? 0} criteria{job.rubric?.approvedAt ? ` · Approved ${formatDate(job.rubric.approvedAt)}` : ''}
                   </div>
                   <Button sx={{ mt: 1.5 }} size="small" variant="outlined" component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}/rubric`}>
-                    {job.status === 'Draft' ? 'Edit rubric' : 'View rubric'}
+                    {job.status === 'Draft'
+                      ? 'Edit rubric'
+                      : job.status === 'Published'
+                        ? job.draftRubric ? `Continue editing draft v${job.draftRubric.versionNumber}` : 'Edit rubric'
+                        : 'View rubric'}
                   </Button>
-                  {job.status !== 'Draft' ? <p style={{ margin: '8px 0 0', fontSize: 13, color: tokens.textSecondary }}>Rubric editing is unavailable after publication or closure.</p> : null}
+                  {job.status === 'Published' ? (
+                    <p style={{ margin: '8px 0 0', fontSize: 13, color: tokens.textSecondary }}>
+                      Editing creates a new draft version while v{job.rubric?.versionNumber ?? 1} stays active for incoming applications until approved.
+                    </p>
+                  ) : null}
+                  {job.status === 'Closed' ? (
+                    <p style={{ margin: '8px 0 0', fontSize: 13, color: tokens.textSecondary }}>Rubric editing is unavailable after closure.</p>
+                  ) : null}
                 </>
               ) : <>
                 <p style={{ margin: 0, color: tokens.textSecondary }}>No rubric has been created for this job.</p>
@@ -666,7 +680,7 @@ export function ProductJobDetail() {
       <ConfirmDialog
         open={publishDialogOpen}
         title="Publish this job?"
-        description={`“${job.title}” will become visible to Candidates at its public job link. The approved rubric will be frozen after publication.`}
+        description={`“${job.title}” will become visible to Candidates at its public job link. Approved rubric v${job.rubric?.versionNumber ?? 1} will be used for incoming applications; you can still create a new rubric version later.`}
         confirmLabel={publishing ? 'Publishing…' : 'Confirm publish'}
         confirmDisabled={publishing || !canConfirmPublish}
         onClose={() => { if (!publishingRef.current) setPublishDialogOpen(false); }}

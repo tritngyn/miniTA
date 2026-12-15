@@ -74,6 +74,8 @@ export interface AiRubricPreview {
 
 export interface RubricResponse {
   id: string;
+  versionNumber: number;
+  revision: number;
   status: string;
   approvedAt: string | null;
   criteria: RubricCriterionResponse[];
@@ -81,6 +83,16 @@ export interface RubricResponse {
 
 export interface RubricUpdateRequest {
   criteria: RubricCriterionInput[];
+  expectedRevision?: number;
+}
+
+export interface RubricDraftUpdateRequest {
+  expectedRevision: number;
+  criteria: RubricCriterionInput[];
+}
+
+export interface RubricDraftApproveRequest {
+  expectedRevision: number;
 }
 
 export interface JobCreateRequest {
@@ -133,6 +145,7 @@ export interface JobResponse {
   assignedManagers: AssignedManagerResponse[];
   screeningQuestions: ScreeningQuestionResponse[];
   rubric: RubricResponse | null;
+  draftRubric?: RubricResponse | null;
   /** Available in explicit development mocks; the current backend response omits it. */
   updatedAt?: string;
 }

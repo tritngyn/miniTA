@@ -69,11 +69,13 @@ class RubricCriterionOut(BaseModel):
 
 
 class RubricOut(BaseModel):
-    """Output schema for a job's evaluation rubric."""
+    """Output schema for a job's evaluation rubric version."""
 
     model_config = ConfigDict(populate_by_name=True)
 
     id: str
+    version_number: int = Field(serialization_alias="versionNumber")
+    revision: int
     status: str
     approved_at: datetime | None = Field(serialization_alias="approvedAt")
     criteria: list[RubricCriterionOut]
@@ -82,7 +84,27 @@ class RubricOut(BaseModel):
 class RubricUpdateIn(BaseModel):
     """Payload for replacing criteria on a Draft job's rubric."""
 
+    model_config = ConfigDict(populate_by_name=True)
+
     criteria: list[RubricCriterionIn] = Field(min_length=1)
+    expected_revision: int | None = Field(default=None, ge=1, alias="expectedRevision")
+
+
+class RubricDraftUpdateIn(BaseModel):
+    """Payload for updating a Published job's draft rubric with optimistic concurrency."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    expected_revision: int = Field(ge=1, alias="expectedRevision")
+    criteria: list[RubricCriterionIn] = Field(min_length=1)
+
+
+class RubricDraftApproveIn(BaseModel):
+    """Payload for approving and applying a Published job's draft rubric."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    expected_revision: int = Field(ge=1, alias="expectedRevision")
 
 
 class AiRubricCriterion(RubricCriterionIn):
@@ -180,6 +202,9 @@ class JobDetailOut(BaseModel):
         serialization_alias="screeningQuestions"
     )
     rubric: RubricOut | None
+    draft_rubric: RubricOut | None = Field(
+        default=None, serialization_alias="draftRubric"
+    )
 
 
 class JobPublishOut(BaseModel):

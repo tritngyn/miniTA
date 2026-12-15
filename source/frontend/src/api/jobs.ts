@@ -10,6 +10,8 @@ import type {
   JobPublishResponse,
   JobUpdateRequest,
   PublicJobResponse,
+  RubricDraftApproveRequest,
+  RubricDraftUpdateRequest,
   RubricUpdateRequest,
 } from './types';
 
@@ -67,6 +69,27 @@ export const jobsApi = {
   async approveRubric(jobId: string, csrfToken: string): Promise<JobResponse> {
     if (API_MODE === 'mock') return (await getMockJobsApi()).approveRubric(jobId);
     return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}/rubric/approve`, { method: 'POST', csrfToken });
+  },
+
+  async startRubricDraft(jobId: string, csrfToken: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).startRubricDraft(jobId);
+    return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}/rubric/draft`, { method: 'POST', csrfToken });
+  },
+
+  async updateRubricDraft(jobId: string, input: RubricDraftUpdateRequest, csrfToken: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).updateRubricDraft(jobId, input);
+    return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}/rubric/draft`, { method: 'PUT', body: input, csrfToken });
+  },
+
+  async discardRubricDraft(jobId: string, csrfToken: string, expectedRevision?: number): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).discardRubricDraft(jobId, expectedRevision);
+    const query = expectedRevision === undefined ? '' : `?expectedRevision=${encodeURIComponent(String(expectedRevision))}`;
+    return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}/rubric/draft${query}`, { method: 'DELETE', csrfToken });
+  },
+
+  async approveRubricDraft(jobId: string, input: RubricDraftApproveRequest, csrfToken: string): Promise<JobResponse> {
+    if (API_MODE === 'mock') return (await getMockJobsApi()).approveRubricDraft(jobId, input);
+    return apiRequest<JobResponse>(`/jobs/${encodeURIComponent(jobId)}/rubric/draft/approve`, { method: 'POST', body: input, csrfToken });
   },
 
   async setAssignments(jobId: string, input: JobAssignmentsRequest, csrfToken: string): Promise<JobResponse> {
