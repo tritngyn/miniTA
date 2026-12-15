@@ -139,6 +139,8 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
             Rubric(
                 id="rubric_published_01",
                 job_id="job_published_01",
+                version_number=1,
+                revision=1,
                 status="Approved",
                 approved_by_id="usr_recruiter_01",
                 approved_at=now,
@@ -162,12 +164,17 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
                     display_order=order,
                 )
             )
+    seeded_published = db.get(Job, "job_published_01")
+    if seeded_published is not None and seeded_published.active_rubric_id is None:
+        seeded_published.active_rubric_id = "rubric_published_01"
 
     if db.get(Rubric, "rubric_draft_01") is None:
         db.add(
             Rubric(
                 id="rubric_draft_01",
                 job_id="job_draft_01",
+                version_number=1,
+                revision=1,
                 status="Draft",
             )
         )
@@ -183,6 +190,13 @@ def seed_database(db: Session, *, demo_password: str = DEMO_PASSWORD_PLAINTEXT) 
                 display_order=1,
             )
         )
+    seeded_draft = db.get(Job, "job_draft_01")
+    if (
+        seeded_draft is not None
+        and seeded_draft.draft_rubric_id is None
+        and seeded_draft.active_rubric_id is None
+    ):
+        seeded_draft.draft_rubric_id = "rubric_draft_01"
 
     screening_fixtures = [
         (

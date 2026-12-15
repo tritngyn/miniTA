@@ -66,6 +66,11 @@ class ApplicantSummaryOut(BaseModel):
         ge=0,
         le=100,
     )
+    rubric_version: int = Field(
+        default=1,
+        ge=1,
+        serialization_alias="rubricVersion",
+    )
 
     @model_validator(mode="after")
     def validate_match_score(self):

@@ -34,12 +34,17 @@ function requestTitle(error: unknown) {
   return 'Could not load applicants';
 }
 
-function matchingCell(status: ApplicantListResponse['items'][number]['matchState'], score: number | null) {
+function matchingCell(
+  status: ApplicantListResponse['items'][number]['matchState'],
+  score: number | null,
+  rubricVersion?: number,
+) {
   const scoreLabel = status === 'Completed' && score !== null ? `${score}%` : 'N/A';
+  const versionSuffix = rubricVersion ? ` · v${rubricVersion}` : '';
   return (
     <>
       <div className="tabular">{scoreLabel}</div>
-      <div style={{ marginTop: 2, fontSize: 12, color: tokens.textMuted }}>{status}</div>
+      <div style={{ marginTop: 2, fontSize: 12, color: tokens.textMuted }}>{status}{versionSuffix}</div>
     </>
   );
 }
@@ -198,7 +203,7 @@ export function ProductApplicantInbox() {
                   <TableCell>{applicant.jobTitle}</TableCell>
                   <TableCell><StatusBadge status={applicant.status} /></TableCell>
                   <TableCell className="tabular">{formatShortDate(applicant.submittedAt)}</TableCell>
-                  <TableCell align="right">{matchingCell(applicant.matchState, applicant.matchScore)}</TableCell>
+                  <TableCell align="right">{matchingCell(applicant.matchState, applicant.matchScore, applicant.rubricVersion)}</TableCell>
                   <TableCell align="right"><RouterLink to={`/applicants/${encodeURIComponent(applicant.id)}`} aria-label={`Open applicant ${applicant.fullName}`}>Open</RouterLink></TableCell>
                 </TableRow>
               ))}

@@ -41,7 +41,7 @@ from app.applications.status_policy import get_allowed_transitions
 from app.applications.status_service import update_application_status
 from app.db import get_db
 from app.errors import AppError
-from app.jobs.models import Job, StaffUser
+from app.jobs.models import Job, Rubric, StaffUser
 
 
 router = APIRouter(
@@ -144,6 +144,7 @@ def list_applications(
             Application,
             Job.title,
             MatchResult,
+            Rubric.version_number,
         )
         .join(
             Job,
@@ -152,6 +153,10 @@ def list_applications(
         .outerjoin(
             MatchResult,
             MatchResult.application_id == Application.id,
+        )
+        .outerjoin(
+            Rubric,
+            Rubric.id == Application.rubric_id,
         )
         .where(*conditions)
     )
@@ -183,7 +188,7 @@ def list_applications(
 
     items = []
 
-    for application, job_title, match_result in rows:
+    for application, job_title, match_result, rubric_version in rows:
         match_state, match_score = _matching_summary(
             match_result
         )
@@ -200,6 +205,7 @@ def list_applications(
                 submitted_at=application.created_at,
                 match_state=match_state,
                 match_score=match_score,
+                rubric_version=rubric_version or 1,
             )
         )
 
@@ -317,6 +323,10 @@ def get_application_detail(
         url=f"/api/applications/{application.id}/cv",
     )
 
+    rubric_id = match_result.rubric_id if match_result is not None else application.rubric_id
+    applied_rubric = db.get(Rubric, rubric_id)
+    rubric_version = applied_rubric.version_number if applied_rubric is not None else 1
+
     return ApplicantDetailOut(
         id=application.id,
         reference_code=application.reference_code,
@@ -331,6 +341,7 @@ def get_application_detail(
         answers=answers,
         cv=cv,
         rubric_id=application.rubric_id,
+        rubric_version=rubric_version,
         match_state=match_state,
         match_score=match_score,
         calculated_at=calculated_at,
