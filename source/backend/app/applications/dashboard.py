@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.applications.models import Application, MatchResult, StatusChange
 from app.applications.staff_schemas import ApplicationStatus
-from app.auth.dependencies import require_recruiter
+from app.auth.dependencies import AuthContext, require_recruiter
 from app.db import get_db
 from app.errors import AppError
 from app.jobs.models import Job
@@ -84,9 +84,10 @@ def _reached(stage: str):
 @router.get("", response_model=Dashboard)
 def get_dashboard(
     db: Annotated[Session, Depends(get_db)],
+    auth: Annotated[AuthContext, Depends(require_recruiter)],
     job_id: Annotated[str | None, Query(alias="jobId")] = None,
 ) -> Dashboard:
-    """Return job counts, matching bands and 30-day cohort conversion."""
+    """Return workspace-scoped job counts, matching bands and 30-day cohort conversion."""
     now = datetime.now(UTC)
     in_cohort = Application.created_at.between(now - timedelta(days=COHORT_DAYS), now)
     count = func.count(Application.id)
@@ -106,6 +107,7 @@ def get_dashboard(
         )
         .outerjoin(Application, Application.job_id == Job.id)
         .outerjoin(MatchResult, MatchResult.application_id == Application.id)
+        .where(Job.workspace_id == auth.user.workspace_id)
         .group_by(Job.id, Job.title)
         .order_by(Job.title, Job.id)
     )

@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.applications.models import Application, ApplicationWorkItem
+from app.applications.permissions import require_application_access
 from app.applications.router import email_address
 from app.auth.dependencies import AuthContext, require_recruiter
 from app.auth.security import generate_token, hash_token
@@ -261,9 +262,10 @@ def verify_tracking_recovery(
 )
 def get_email_delivery(
     application_id: str,
-    _: Annotated[AuthContext, Depends(require_recruiter)],
+    auth: Annotated[AuthContext, Depends(require_recruiter)],
     db: Annotated[Session, Depends(get_db)],
 ) -> EmailDeliveryOut:
+    require_application_access(db, auth, application_id)
     work = db.get(ApplicationWorkItem, (application_id, "Email"))
     if work is None:
         raise AppError(404, "APPLICATION_NOT_FOUND", "Application email work was not found.")

@@ -8,12 +8,36 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db import Base
 
 
+DEFAULT_WORKSPACE_ID = "ws_default_01"
+
+
+class Workspace(Base):
+    """Tenant workspace isolating staff, jobs, applications, and reviews."""
+
+    __tablename__ = "workspaces"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class StaffUser(Base):
     """Internal staff account (Recruiter or HiringManager)."""
 
     __tablename__ = "staff_users"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+        default=DEFAULT_WORKSPACE_ID,
+        server_default=DEFAULT_WORKSPACE_ID,
+    )
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -23,6 +47,8 @@ class StaffUser(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
+    workspace: Mapped["Workspace"] = relationship()
+
 
 class Job(Base):
     """Job requisition with lifecycle status and public slug."""
@@ -30,6 +56,14 @@ class Job(Base):
     __tablename__ = "jobs"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+        default=DEFAULT_WORKSPACE_ID,
+        server_default=DEFAULT_WORKSPACE_ID,
+    )
     slug: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     department: Mapped[str] = mapped_column(String(120), nullable=False)

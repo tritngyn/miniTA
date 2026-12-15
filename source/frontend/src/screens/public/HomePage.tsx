@@ -20,6 +20,9 @@ export function HomePage() {
             <RouterLink to="/screens/SCR-01" className="home-signin">
               Sign in
             </RouterLink>
+            <RouterLink to="/signup" className="home-signup">
+              Sign up
+            </RouterLink>
           </nav>
         </div>
       </header>
@@ -194,6 +197,7 @@ export function HomePage() {
           </div>
           <nav aria-label="Footer">
             <RouterLink to="/screens/SCR-01">Sign in</RouterLink>
+            <RouterLink to="/signup">Sign up</RouterLink>
             <RouterLink to="/gallery">Explore demo</RouterLink>
           </nav>
         </div>

@@ -88,6 +88,24 @@
   text-decoration: none;
 }
 
+.home-nav .home-signup {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--minita-navy);
+  border-radius: 8px;
+  color: var(--minita-on-navy);
+  font-weight: 500;
+  background: var(--minita-navy);
+}
+
+.home-nav .home-signup:hover {
+  background: var(--minita-navy-soft);
+  color: var(--minita-on-navy);
+  text-decoration: none;
+}
+
 .home-hero {
   background: var(--minita-navy);
   padding: 72px 0 68px;
@@ -436,7 +454,8 @@
     font-size: 13.5px;
   }
 
-  .home-nav .home-signin {
+  .home-nav .home-signin,
+  .home-nav .home-signup {
     min-height: 32px;
     padding: 0 10px;
     font-size: 13.5px;
