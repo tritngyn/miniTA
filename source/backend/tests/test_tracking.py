@@ -673,13 +673,14 @@ def test_uncertain_resend_keeps_existing_link_and_does_not_retry(
     assert len(attempts) == 1
 
 
-def test_resend_commit_failure_preserves_old_link(
+def test_resend_commit_failure_preserves_old_link_and_allows_recovery(
     client, monkeypatch, resend_with_existing_link
 ):
     from sqlalchemy import event
 
-    reference, old_token, delivery_url, _, _ = resend_with_existing_link
+    reference, old_token, delivery_url, _, request_challenge = resend_with_existing_link
     resend_tokens = []
+    recovered_tokens = []
     monkeypatch.setattr(
         worker,
         "send_tracking_email",
@@ -699,6 +700,20 @@ def test_resend_commit_failure_preserves_old_link(
     resend_token, = resend_tokens
     assert client.post(TRACKING_VIEW_URL, json={"token": old_token}).status_code == 200
     assert client.post(TRACKING_VIEW_URL, json={"token": resend_token}).status_code == 404
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Unknown"}
+
+    monkeypatch.setattr(
+        router,
+        "send_tracking_email",
+        lambda _, recipient, token: recovered_tokens.append(token),
+    )
+    verified = client.post(RECOVERY_VERIFY_URL, json={"challenge": request_challenge()})
+    assert verified.status_code == 200, verified.text
+    recovered_token, = recovered_tokens
+    recovered = client.post(TRACKING_VIEW_URL, json={"token": recovered_token})
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["referenceCode"] == reference
+    assert client.post(TRACKING_VIEW_URL, json={"token": old_token}).status_code == 404
     assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Unknown"}
 
 
