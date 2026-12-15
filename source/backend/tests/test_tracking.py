@@ -696,8 +696,9 @@ def test_resend_commit_failure_preserves_old_link(
         with pytest.raises(RuntimeError, match="test: resend commit interrupted"):
             worker.process_initial_email(db, Settings(), reference)
 
-    assert len(resend_tokens) == 1
+    resend_token, = resend_tokens
     assert client.post(TRACKING_VIEW_URL, json={"token": old_token}).status_code == 200
+    assert client.post(TRACKING_VIEW_URL, json={"token": resend_token}).status_code == 404
     assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Unknown"}
 
 
