@@ -969,8 +969,7 @@ export function ProductRubricBuilder({
                         }
                       />
                     </Box>
-                  </Box>
-                  {criterion.sourceQuote ? (
+                    {criterion.sourceQuote ? (
                     <Box
                       sx={{
                         gridColumn: '1 / -1',
@@ -986,7 +985,8 @@ export function ProductRubricBuilder({
                       </strong>{' '}
                       “{criterion.sourceQuote}”
                     </Box>
-                  ) : null}
+                    ) : null}
+                  </Box>
                 ))}
               </div>
               {fieldErrors.criteria ? (
