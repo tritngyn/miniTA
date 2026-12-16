@@ -60,13 +60,27 @@ def test_tracking_link_and_expiry(client, monkeypatch, queued_application):
     response = client.post(url, json={"token": raw})
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == {
-        "referenceCode": reference,
-        "fullName": "Tracking Candidate",
-        "email": f"tracking-{reference}@example.com",
-        "phone": "0901234567",
-        "officialStatus": "Applied",
+    body = response.json()
+    assert set(body.keys()) == {
+        "referenceCode",
+        "fullName",
+        "email",
+        "phone",
+        "officialStatus",
+        "submittedAt",
+        "linkExpiresAt",
+        "job",
+        "cv",
+        "answers",
     }
+    assert body["referenceCode"] == reference
+    assert body["fullName"] == "Tracking Candidate"
+    assert body["email"] == f"tracking-{reference}@example.com"
+    assert body["phone"] == "0901234567"
+    assert body["officialStatus"] == "Applied"
+    assert body["job"]["title"] == "Backend Engineer (Python / FastAPI)"
+    assert body["cv"] == {"filename": "cv.pdf", "sizeBytes": 1}
+    assert body["answers"] == []
 
     with SessionLocal.begin() as db:
         db.get(Application, reference).status = "Under Review"

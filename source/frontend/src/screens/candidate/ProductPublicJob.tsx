@@ -49,7 +49,6 @@ export function ProductPublicJob() {
             {unavailable ? 'This job is not published or the link is no longer available.' : requestMessage(error)}
           </Callout>
           {!unavailable ? <Button sx={{ mt: 2 }} variant="outlined" onClick={() => setReloadKey((current) => current + 1)}>Try again</Button> : null}
-          <p style={{ marginTop: 20 }}><RouterLink to="/">Return to miniTA</RouterLink></p>
         </div>
       </CandidateShell>
     );

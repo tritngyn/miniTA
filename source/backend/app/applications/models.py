@@ -38,6 +38,7 @@ class Application(Base):
     email_normalized: Mapped[str] = mapped_column(String(255))
     phone: Mapped[str] = mapped_column(String(64))
     answers: Mapped[list[dict[str, str]]] = mapped_column(JSONB)
+    job_snapshot: Mapped[dict[str, str] | None] = mapped_column(JSONB, nullable=True)
     consented_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(32), server_default="Applied")
     cv_key: Mapped[str] = mapped_column(String(64), unique=True)

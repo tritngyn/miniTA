@@ -286,12 +286,37 @@ export interface TrackingRequest {
   token: string;
 }
 
+export interface TrackingJobSummary {
+  title: string;
+  department: string;
+  location: string;
+  employmentType: string;
+  description: string;
+  status: string;
+}
+
+export interface TrackingCvMetadata {
+  filename: string;
+  sizeBytes: number;
+}
+
+export interface TrackingAnswerItem {
+  questionId: string;
+  prompt: string;
+  answer: string;
+}
+
 export interface TrackingResponse {
   referenceCode: string;
   fullName: string;
   email: string;
   phone: string;
   officialStatus: string;
+  submittedAt: string;
+  linkExpiresAt: string;
+  job: TrackingJobSummary;
+  cv: TrackingCvMetadata;
+  answers: TrackingAnswerItem[];
 }
 
 export interface EmailDeliveryResponse {
