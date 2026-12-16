@@ -27,7 +27,7 @@ import { ProductDashboard } from './screens/hr/ProductDashboard';
 import { HomePage } from './screens/public/HomePage';
 import { aiDraftForFrontend } from './data/fixtures';
 import { ProtectedRoute, useProductMode, useScreenSearchParams } from './routing';
-import type { AiRubricPreview, StaffRole } from './api/types';
+import type { StaffRole } from './api/types';
 import { API_MODE } from './api/config';
 import { ProductJobDetail, ProductJobForm, ProductJobList } from './screens/hr/JobManagementScreens';
 import { ProductRubricBuilder } from './screens/hr/ProductRubricBuilder';
@@ -37,7 +37,6 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
   const { screenId: routeScreenId, applicationId } = useParams();
   const [searchParams] = useScreenSearchParams(scenario);
   const productMode = useProductMode();
-  const { state } = useLocation();
   const screenId = providedScreenId ?? routeScreenId;
   switch (screenId) {
     case 'SCR-01':
@@ -60,24 +59,14 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
         : searchParams.get('state') === 'error' ? <RubricBuilder forceState="error" /> : <RubricBuilder />;
     case 'SCR-09':
       return productMode ? <ProductRubricBuilder key={searchParams.get('job')} /> : <RubricBuilder forceState="error" />;
-    case 'SCR-10': {
-      const jobId = searchParams.get('job');
-      return productMode && API_MODE === 'real' && jobId
-        ? <Navigate to={`/jobs/${encodeURIComponent(jobId)}/rubric`} replace />
+    case 'SCR-10':
+      return productMode && API_MODE === 'real'
+        ? <ProductRubricBuilder key={`ai-${searchParams.get('job')}`} openAiOnLoad />
         : productMode ? <ProductAiDraftInput /> : <AiDraftInput />;
-    }
-    case 'SCR-11': {
-      if (productMode && API_MODE === 'real') {
-        const jobId = searchParams.get('job');
-        const preview = state as AiRubricPreview | null;
-        if (!jobId || preview?.jobId !== jobId || !Array.isArray(preview.criteria) || !preview.criteria.length) {
-          return <Navigate to={jobId ? `/jobs/${encodeURIComponent(jobId)}/rubric` : '/jobs'} replace />;
-        }
-        return <ProductRubricBuilder key={jobId} aiCriteria={preview.criteria} aiManualReviewItems={preview.manualReviewItems} />;
-      }
-      if (productMode) return <ProductAiRubricReview />;
-      return <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
-    }
+    case 'SCR-11':
+      return productMode
+        ? <ProductAiRubricReview />
+        : <RubricBuilder initialRubric={aiDraftForFrontend} aiReview idPrefix="scr11" heading="Review AI rubric draft" />;
     case 'SCR-12':
       return productMode
         ? <ProductPublicApplication />

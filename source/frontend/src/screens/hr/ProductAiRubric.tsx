@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link as RouterLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import { API_MODE } from '../../api/config';
 import { jobsApi } from '../../api/jobs';
-import type { JobResponse, RubricCriterionInput } from '../../api/types';
+import type { AiRubricPreview, JobResponse, RubricCriterionInput } from '../../api/types';
 import { HrShell } from '../../components/AppShell';
 import { Callout } from '../../components/Callout';
 import { Field } from '../../components/FormField';
@@ -19,7 +19,6 @@ const MOCK_AI_DRAFT = {
   ],
 };
 const TIMEOUT_MS = 10_000;
-const AI_UNAVAILABLE = 'AI rubric generation is not available yet.';
 
 function readCriteria(value: unknown): RubricCriterionInput[] | null {
   const criteria = (value as { criteria?: unknown } | null)?.criteria;
@@ -107,7 +106,6 @@ export function ProductAiDraftInput() {
       <PageHeader title="Draft a rubric with the AI assistant" description={job?.title} />
       <Box component="form" noValidate onSubmit={generate} aria-busy={generating} sx={{ maxWidth: 760 }}>
         <Surface padding="20px">
-          {API_MODE === 'real' ? <Callout variant="info">{AI_UNAVAILABLE}</Callout> : null}
           {loadError ? <Callout variant="error" role="alert" title="Could not load the job">{loadError}</Callout> : null}
           {generationError ? <Callout variant="error" role="alert" title={generationError}>Create the rubric manually or try again.</Callout> : null}
           {job && job.status !== 'Draft' ? <Callout variant="info">Rubrics are read-only after publication or closure.</Callout> : null}
@@ -132,21 +130,32 @@ export function ProductAiDraftInput() {
 export function ProductAiRubricReview() {
   const { jobId } = useParams();
   const { key, state } = useLocation();
-  const criteria = useMemo(() => {
-    if (API_MODE !== 'mock' || !jobId || (state as { jobId?: unknown } | null)?.jobId !== jobId) return null;
-    return readCriteria(state);
-  }, [jobId, state]);
+  const preview = state as AiRubricPreview | null;
+  if (jobId && preview?.jobId === jobId) {
+    if (API_MODE === 'real' && Array.isArray(preview.criteria) && preview.criteria.length > 0) {
+      return (
+        <ProductRubricBuilder key={key} aiCriteria={preview.criteria} aiManualReviewItems={preview.manualReviewItems} />
+      );
+    }
 
-  if (criteria) return <ProductRubricBuilder key={key} aiCriteria={criteria} />;
+    if (API_MODE === 'mock') {
+      const criteria = readCriteria(state);
+      if (criteria) return <ProductRubricBuilder key={key} aiCriteria={criteria} />;
+    }
+  }
 
   const rubricPath = `/jobs/${encodeURIComponent(jobId ?? '')}/rubric`;
   return (
     <HrShell breadcrumb="Job postings / AI rubric draft">
       <PageHeader title="Review AI rubric draft" />
-      <Callout variant="info">{API_MODE === 'real' ? AI_UNAVAILABLE : 'Generate a draft for this job before opening the review.'}</Callout>
+      <Callout variant="info">Generate a draft for this job before opening the review.</Callout>
       {jobId ? <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mt: 2 }}>
-        {API_MODE === 'mock' ? <Button variant="contained" component={RouterLink} to={`${rubricPath}/ai`}>Open AI draft</Button> : null}
-        <Button variant="outlined" component={RouterLink} to={rubricPath}>Create manually</Button>
+        {API_MODE === 'mock' ? (
+          <Button variant="contained" component={RouterLink} to={`${rubricPath}/ai`}>Open AI draft</Button>
+        ) : null}
+        <Button variant={API_MODE === 'real' ? 'contained' : 'outlined'} component={RouterLink} to={rubricPath}>
+          {API_MODE === 'real' ? 'Back to rubric' : 'Create manually'}
+        </Button>
       </Box> : null}
     </HrShell>
   );
