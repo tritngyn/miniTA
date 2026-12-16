@@ -83,6 +83,30 @@ def send_recovery_challenge_email(
     send_email(settings, message)
 
 
+def lock_tracking_application(db: Session, application_id: str) -> Application | None:
+    return db.get(Application, application_id, with_for_update=True)
+
+
+def active_tracking_token(db: Session, application_id: str) -> ApplicationTrackingToken | None:
+    return db.scalar(
+        select(ApplicationTrackingToken).where(
+            ApplicationTrackingToken.application_id == application_id,
+            ApplicationTrackingToken.revoked_at.is_(None),
+        )
+    )
+
+
+def new_tracking_token(
+    application_id: str, digest: str, issued_at: datetime
+) -> ApplicationTrackingToken:
+    return ApplicationTrackingToken(
+        token_hash=digest,
+        application_id=application_id,
+        issued_at=issued_at,
+        expires_at=issued_at + TRACKING_LIFETIME,
+    )
+
+
 def process_initial_email(
     db: Session, settings: Settings, reference_code: str | None = None
 ) -> tuple[str, str] | None:
@@ -102,38 +126,56 @@ def process_initial_email(
         if row is None:
             return None
         work, application = row
+        application_id = application.id
+        lock_tracking_application(db, application_id)
         raw_token = generate_token()
-        now = datetime.now(timezone.utc)
         digest = hash_token(raw_token)
-        token = ApplicationTrackingToken(
-            token_hash=digest,
-            application_id=application.id,
-            issued_at=now,
-            expires_at=now + TRACKING_LIFETIME,
-        )
-        db.add(token)
-        # Commit the usable token and claim together before contacting SMTP.
-        # If this process stops before recording the result, Unknown remains
-        # visible for reconciliation and is never automatically sent again.
-        work.status = "Unknown"
-        work_key = (work.application_id, work.kind)
-        recipient = TrackingRecipient(application.email, application.reference_code)
+        initial_delivery = active_tracking_token(db, application_id) is None
+        if initial_delivery:
+            # An initial email has no existing link to preserve. Persist its
+            # token so a lost SMTP reply cannot leave its recipient stranded.
+            db.add(new_tracking_token(application_id, digest, datetime.now(timezone.utc)))
 
-    try:
-        send_tracking_email(settings, recipient, raw_token)
-    except DeliveryUnknown:
-        return recipient.reference_code, "Unknown"
-    except (OSError, smtplib.SMTPException, ValueError):
-        delivery_status = "Failed"
-    else:
-        delivery_status = "Sent"
+        # A crash after this commit leaves an ambiguous job out of the queue.
+        work.status = "Unknown"
+        work_key = (application_id, work.kind)
+        recipient = TrackingRecipient(application.email, application.reference_code)
 
     with db.begin():
         work = db.get(ApplicationWorkItem, work_key, with_for_update=True)
-        work.status = delivery_status
-        if delivery_status == "Failed":
-            db.delete(db.get(ApplicationTrackingToken, digest))
-    return recipient.reference_code, delivery_status
+        if work is None or work.status != "Unknown":
+            return None
+
+        # Recovery takes the same lock before replacing a token. Hold it
+        # through SMTP and finalization so the token cannot change mid-send.
+        if lock_tracking_application(db, application_id) is None:
+            return None
+        active_token = active_tracking_token(db, application_id)
+        if initial_delivery and (
+            active_token is None or active_token.token_hash != digest
+        ):
+            work.status = "Failed"
+            return recipient.reference_code, "Failed"
+
+        try:
+            send_tracking_email(settings, recipient, raw_token)
+        except DeliveryUnknown:
+            return recipient.reference_code, "Unknown"
+        except (OSError, smtplib.SMTPException, ValueError):
+            work.status = "Failed"
+            if initial_delivery:
+                db.delete(active_token)
+            return recipient.reference_code, "Failed"
+
+        if not initial_delivery:
+            now = datetime.now(timezone.utc)
+            if active_token is not None:
+                active_token.revoked_at = now
+                db.flush()
+            db.add(new_tracking_token(application_id, digest, now))
+        work.status = "Sent"
+
+    return recipient.reference_code, "Sent"
 
 
 def main() -> None:

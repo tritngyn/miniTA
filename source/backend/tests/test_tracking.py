@@ -1,8 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from threading import Event, Thread
+from threading import Barrier, Event, Thread
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.applications.models import Application, ApplicationWorkItem
 from app.auth.security import hash_token
@@ -314,6 +316,302 @@ def test_recovery_smtp_failure_preserves_link_and_allows_retry(
     old_link = client.post(TRACKING_VIEW_URL, json={"token": old_token})
     assert old_link.status_code == 404
 
+
+def test_recruiter_can_retry_failed_tracking_email(
+    client, monkeypatch, queued_application
+):
+    reference = queued_application
+    delivery_url = f"/api/applications/{reference}/email-delivery"
+    resend_url = f"{delivery_url}/resend"
+
+    def fail_smtp(_, recipient, token):
+        raise ConnectionRefusedError("test: SMTP unavailable")
+
+    monkeypatch.setattr(worker, "send_tracking_email", fail_smtp)
+    assert process(reference) == (reference, "Failed")
+
+    assert client.post(resend_url).status_code == 401
+
+    login = client.post(
+        "/api/auth/login",
+        json={
+            "email": "recruiter@minita.local",
+            "password": "Password123!",
+        },
+    )
+    assert login.status_code == 200, login.text
+    headers = {"X-CSRF-Token": login.json()["csrfToken"]}
+
+    assert client.post(resend_url).status_code == 403
+
+    queued = client.post(resend_url, headers=headers)
+    assert queued.status_code == 202, queued.text
+    assert queued.json() == {"emailDeliveryStatus": "Queued"}
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Queued"}
+
+    duplicate = client.post(resend_url, headers=headers)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["code"] == "EMAIL_RESEND_NOT_ALLOWED"
+
+    sent = []
+
+    def capture_email(_, recipient, token):
+        assert recipient.email == f"tracking-{reference}@example.com"
+        sent.append(token)
+
+    monkeypatch.setattr(worker, "send_tracking_email", capture_email)
+    assert process(reference) == (reference, "Sent")
+    assert process(reference) is None
+    assert len(sent) == 1
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Sent"}
+
+    tracking = client.post(
+        "/api/public/tracking/view",
+        json={"token": sent[0]},
+    )
+    assert tracking.status_code == 200, tracking.text
+    assert tracking.json()["referenceCode"] == reference
+    assert tracking.json()["officialStatus"] == "Applied"
+
+@pytest.mark.parametrize("smtp_fails_first", [False, True])
+def test_recruiter_resend_replaces_existing_recovery_link(
+    client, monkeypatch, queued_application, smtp_fails_first
+):
+    reference = queued_application
+    email = f"tracking-{reference}@example.com"
+    resend_url = f"/api/applications/{reference}/email-delivery/resend"
+    challenges = []
+    recovery_tokens = []
+    resend_tokens = []
+
+    def fail_smtp(_, recipient, token):
+        raise ConnectionRefusedError("test: initial SMTP failure")
+
+    monkeypatch.setattr(worker, "send_tracking_email", fail_smtp)
+    assert process(reference) == (reference, "Failed")
+
+    monkeypatch.setattr(
+        router,
+        "send_recovery_challenge_email",
+        lambda _, recipient, challenge: challenges.append(challenge),
+    )
+    requested = client.post(
+        RECOVERY_REQUEST_URL,
+        json={"referenceCode": reference, "email": email},
+    )
+    assert requested.status_code == 202, requested.text
+    assert len(challenges) == 1
+
+    monkeypatch.setattr(
+        router,
+        "send_tracking_email",
+        lambda _, recipient, token: recovery_tokens.append(token),
+    )
+    verified = client.post(
+        RECOVERY_VERIFY_URL, json={"challenge": challenges[0]}
+    )
+    assert verified.status_code == 200, verified.text
+    assert len(recovery_tokens) == 1
+    recovery_token = recovery_tokens[0]
+
+    before = client.post(TRACKING_VIEW_URL, json={"token": recovery_token})
+    assert before.status_code == 200, before.text
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "recruiter@minita.local", "password": "Password123!"},
+    )
+    assert login.status_code == 200, login.text
+    queued = client.post(
+        resend_url, headers={"X-CSRF-Token": login.json()["csrfToken"]}
+    )
+    assert queued.status_code == 202, queued.text
+    assert queued.json() == {"emailDeliveryStatus": "Queued"}
+
+    with SessionLocal() as db:
+        work = db.get(ApplicationWorkItem, (reference, "Email"))
+        assert work is not None
+        assert work.status == "Queued"
+
+    if smtp_fails_first:
+        monkeypatch.setattr(worker, "send_tracking_email", fail_smtp)
+        assert process(reference) == (reference, "Failed")
+
+        delivery = client.get(f"/api/applications/{reference}/email-delivery")
+        assert delivery.status_code == 200, delivery.text
+        assert delivery.json() == {"emailDeliveryStatus": "Failed"}
+
+        still_valid = client.post(
+            TRACKING_VIEW_URL, json={"token": recovery_token}
+        )
+        assert still_valid.status_code == 200, still_valid.text
+        assert still_valid.json()["referenceCode"] == reference
+        assert still_valid.json()["officialStatus"] == "Applied"
+
+        retry = client.post(
+            resend_url, headers={"X-CSRF-Token": login.json()["csrfToken"]}
+        )
+        assert retry.status_code == 202, retry.text
+        assert retry.json() == {"emailDeliveryStatus": "Queued"}
+
+    monkeypatch.setattr(
+        worker,
+        "send_tracking_email",
+        lambda _, recipient, token: resend_tokens.append(token),
+    )
+    assert process(reference) == (reference, "Sent")
+    assert len(resend_tokens) == 1
+
+    old_link = client.post(TRACKING_VIEW_URL, json={"token": recovery_token})
+    assert old_link.status_code == 404
+    assert old_link.json()["code"] == "INVALID_TRACKING_LINK"
+
+    new_link = client.post(TRACKING_VIEW_URL, json={"token": resend_tokens[0]})
+    assert new_link.status_code == 200, new_link.text
+    assert new_link.json()["referenceCode"] == reference
+    assert new_link.json()["officialStatus"] == "Applied"
+
+def test_recruiter_cannot_resend_in_other_workspace(client, queued_application):
+    from sqlalchemy import delete, select
+
+    from app.auth.models import StaffSession
+    from app.jobs.models import StaffUser, Workspace
+
+    application_id = queued_application
+    work_key = (application_id, "Email")
+    resend_url = f"/api/applications/{application_id}/email-delivery/resend"
+    tag = uuid4().hex[:8]
+    email = f"resend-{tag}@acme.test"
+    password = "Password123!"
+    recruiter_id = None
+    workspace_id = None
+
+    with SessionLocal.begin() as db:
+        application = db.get(Application, application_id)
+        assert application is not None
+        job = db.get(Job, application.job_id)
+        assert job is not None
+        application_workspace_id = job.workspace_id
+        assert application_workspace_id is not None
+
+        work = db.get(ApplicationWorkItem, work_key)
+        assert work is not None
+        work.status = "Failed"
+
+    try:
+        with TestClient(client.app) as other_client:
+            signed = other_client.post(
+                "/api/auth/signup",
+                json={
+                    "fullName": "Resend Test Recruiter",
+                    "email": email,
+                    "password": password,
+                    "workspaceName": f"Resend Test {tag}",
+                },
+            )
+            assert signed.status_code == 201, signed.text
+
+            with SessionLocal() as db:
+                recruiter = db.scalar(select(StaffUser).where(StaffUser.email == email))
+                assert recruiter is not None
+                recruiter_id = recruiter.id
+                workspace_id = recruiter.workspace_id
+
+            assert signed.json()["user"]["role"] == "Recruiter"
+            assert workspace_id is not None
+            assert workspace_id != application_workspace_id
+
+            login = other_client.post(
+                "/api/auth/login",
+                json={"email": email, "password": password},
+            )
+            assert login.status_code == 200, login.text
+
+            response = other_client.post(
+                resend_url,
+                headers={"X-CSRF-Token": login.json()["csrfToken"]},
+            )
+            assert response.status_code == 404, response.text
+
+        with SessionLocal() as db:
+            work = db.get(ApplicationWorkItem, work_key)
+            assert work is not None
+            assert work.status == "Failed"
+    finally:
+        if recruiter_id is not None and workspace_id is not None:
+            with SessionLocal.begin() as db:
+                db.execute(delete(StaffSession).where(StaffSession.user_id == recruiter_id))
+                db.execute(delete(StaffUser).where(StaffUser.id == recruiter_id))
+                db.execute(delete(Workspace).where(Workspace.id == workspace_id))
+
+def test_concurrent_recruiter_resend_queues_only_once(
+    client, monkeypatch, queued_application
+):
+    reference = queued_application
+    delivery_url = f"/api/applications/{reference}/email-delivery"
+    resend_url = f"{delivery_url}/resend"
+
+    def fail_smtp(_, recipient, token):
+        raise ConnectionRefusedError("test: initial SMTP unavailable")
+
+    monkeypatch.setattr(worker, "send_tracking_email", fail_smtp)
+    assert process(reference) == (reference, "Failed")
+
+    def login_as_recruiter(recruiter_client):
+        response = recruiter_client.post(
+            "/api/auth/login",
+            json={
+                "email": "recruiter@minita.local",
+                "password": "Password123!",
+            },
+        )
+        assert response.status_code == 200, response.text
+        return {"X-CSRF-Token": response.json()["csrfToken"]}
+
+    first_client = client
+    second_client = TestClient(client.app)
+    try:
+        first_headers = login_as_recruiter(first_client)
+        second_headers = login_as_recruiter(second_client)
+        start = Barrier(2, timeout=5)
+
+        def request_resend(recruiter_client, headers):
+            start.wait()
+            return recruiter_client.post(resend_url, headers=headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(request_resend, first_client, first_headers)
+            second = executor.submit(request_resend, second_client, second_headers)
+            responses = [first.result(timeout=15), second.result(timeout=15)]
+
+        assert sorted(response.status_code for response in responses) == [202, 409]
+
+        accepted = next(response for response in responses if response.status_code == 202)
+        rejected = next(response for response in responses if response.status_code == 409)
+        assert accepted.json() == {"emailDeliveryStatus": "Queued"}
+        assert rejected.json()["code"] == "EMAIL_RESEND_NOT_ALLOWED"
+        assert first_client.get(delivery_url).json() == {"emailDeliveryStatus": "Queued"}
+
+        sent_tokens = []
+
+        def capture_email(_, recipient, token):
+            assert recipient.email == f"tracking-{reference}@example.com"
+            sent_tokens.append(token)
+
+        monkeypatch.setattr(worker, "send_tracking_email", capture_email)
+        assert process(reference) == (reference, "Sent")
+        assert process(reference) is None
+        assert len(sent_tokens) == 1
+        assert first_client.get(delivery_url).json() == {"emailDeliveryStatus": "Sent"}
+
+        tracking = first_client.post(TRACKING_VIEW_URL, json={"token": sent_tokens[0]})
+        assert tracking.status_code == 200, tracking.text
+        assert tracking.json()["referenceCode"] == reference
+        assert tracking.json()["officialStatus"] == "Applied"
+    finally:
+        second_client.close()
+
+
 def test_candidate_tracking_token_cannot_authorize_staff_api(
     client, monkeypatch, queued_application
 ):
@@ -378,3 +676,187 @@ def test_candidate_tracking_token_cannot_authorize_staff_api(
 
     assert response.status_code == 200
     assert response.json()["officialStatus"] == "Applied"
+
+
+@pytest.fixture
+def resend_with_existing_link(client, monkeypatch, queued_application):
+    reference = queued_application
+    challenges = []
+    recovery_tokens = []
+
+    def fail_initial_email(*args):
+        raise ConnectionRefusedError("test: initial SMTP unavailable")
+
+    monkeypatch.setattr(worker, "send_tracking_email", fail_initial_email)
+    assert process(reference) == (reference, "Failed")
+    monkeypatch.setattr(
+        router,
+        "send_recovery_challenge_email",
+        lambda _, recipient, challenge: challenges.append(challenge),
+    )
+    monkeypatch.setattr(
+        router,
+        "send_tracking_email",
+        lambda _, recipient, token: recovery_tokens.append(token),
+    )
+
+    def request_challenge():
+        response = client.post(
+            RECOVERY_REQUEST_URL,
+            json={"referenceCode": reference, "email": f"tracking-{reference}@example.com"},
+        )
+        assert response.status_code == 202, response.text
+        return challenges.pop()
+
+    verified = client.post(RECOVERY_VERIFY_URL, json={"challenge": request_challenge()})
+    assert verified.status_code == 200, verified.text
+    old_token, = recovery_tokens
+    assert client.post(TRACKING_VIEW_URL, json={"token": old_token}).status_code == 200
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "recruiter@minita.local", "password": "Password123!"},
+    )
+    assert login.status_code == 200, login.text
+    headers = {"X-CSRF-Token": login.json()["csrfToken"]}
+    delivery_url = f"/api/applications/{reference}/email-delivery"
+    response = client.post(f"{delivery_url}/resend", headers=headers)
+    assert response.status_code == 202, response.text
+    return reference, old_token, delivery_url, headers, request_challenge
+
+
+@pytest.mark.parametrize("interruption", [SystemExit, worker.DeliveryUnknown])
+def test_uncertain_resend_keeps_existing_link_and_does_not_retry(
+    client, monkeypatch, resend_with_existing_link, interruption
+):
+    reference, old_token, delivery_url, headers, _ = resend_with_existing_link
+    attempts = []
+
+    def interrupt(_, recipient, token):
+        attempts.append(token)
+        raise interruption("test: resend did not confirm SMTP delivery")
+
+    monkeypatch.setattr(worker, "send_tracking_email", interrupt)
+    if interruption is SystemExit:
+        with pytest.raises(SystemExit):
+            process(reference)
+    else:
+        assert process(reference) == (reference, "Unknown")
+
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Unknown"}
+    assert client.post(TRACKING_VIEW_URL, json={"token": old_token}).status_code == 200
+    rejected = client.post(f"{delivery_url}/resend", headers=headers)
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["code"] == "EMAIL_RESEND_NOT_ALLOWED"
+    assert process(reference) is None
+    assert len(attempts) == 1
+
+
+def test_resend_commit_failure_preserves_old_link_and_allows_recovery(
+    client, monkeypatch, resend_with_existing_link
+):
+    from sqlalchemy import event
+
+    reference, old_token, delivery_url, _, request_challenge = resend_with_existing_link
+    resend_tokens = []
+    recovered_tokens = []
+    monkeypatch.setattr(
+        worker,
+        "send_tracking_email",
+        lambda _, recipient, token: resend_tokens.append(token),
+    )
+
+    with SessionLocal() as db:
+        @event.listens_for(db, "before_commit")
+        def fail_commit_after_send(session):
+            if resend_tokens:
+                session.flush()
+                raise RuntimeError("test: resend commit interrupted")
+
+        with pytest.raises(RuntimeError, match="test: resend commit interrupted"):
+            worker.process_initial_email(db, Settings(), reference)
+
+    resend_token, = resend_tokens
+    assert client.post(TRACKING_VIEW_URL, json={"token": old_token}).status_code == 200
+    assert client.post(TRACKING_VIEW_URL, json={"token": resend_token}).status_code == 404
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Unknown"}
+
+    monkeypatch.setattr(
+        router,
+        "send_tracking_email",
+        lambda _, recipient, token: recovered_tokens.append(token),
+    )
+    verified = client.post(RECOVERY_VERIFY_URL, json={"challenge": request_challenge()})
+    assert verified.status_code == 200, verified.text
+    recovered_token, = recovered_tokens
+    recovered = client.post(TRACKING_VIEW_URL, json={"token": recovered_token})
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["referenceCode"] == reference
+    assert client.post(TRACKING_VIEW_URL, json={"token": old_token}).status_code == 404
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Unknown"}
+
+
+def test_recovery_waits_for_resend_to_finish(
+    client, monkeypatch, resend_with_existing_link
+):
+    from sqlalchemy import select
+    from sqlalchemy.exc import OperationalError
+
+    reference, old_token, delivery_url, _, request_challenge = resend_with_existing_link
+    challenge = request_challenge()
+    worker_sending = Event()
+    release_worker = Event()
+    recovery_lock_requested = Event()
+    resend_tokens = []
+    recovered_tokens = []
+
+    def send_resend(_, recipient, token):
+        resend_tokens.append(token)
+        worker_sending.set()
+        assert release_worker.wait(timeout=10)
+
+    def observe_recovery_lock(db, application_id):
+        recovery_lock_requested.set()
+        return worker.lock_tracking_application(db, application_id)
+
+    def send_recovery(_, recipient, token):
+        # Recovery's replacement is uncommitted here. A separate session
+        # must see the link that the resend worker successfully committed.
+        with SessionLocal() as db:
+            assert worker.active_tracking_token(db, reference).token_hash == hash_token(
+                resend_tokens[0]
+            )
+            assert db.get(ApplicationWorkItem, (reference, "Email")).status == "Sent"
+        recovered_tokens.append(token)
+
+    monkeypatch.setattr(worker, "send_tracking_email", send_resend)
+    monkeypatch.setattr(router, "lock_tracking_application", observe_recovery_lock)
+    monkeypatch.setattr(router, "send_tracking_email", send_recovery)
+
+    with TestClient(client.app) as recovery_client, ThreadPoolExecutor(max_workers=2) as pool:
+        resend = pool.submit(process, reference)
+        try:
+            assert worker_sending.wait(timeout=5)
+            assert client.post(TRACKING_VIEW_URL, json={"token": old_token}).status_code == 200
+            with SessionLocal() as db, pytest.raises(OperationalError) as locked:
+                db.execute(
+                    select(Application.id)
+                    .where(Application.id == reference)
+                    .with_for_update(nowait=True)
+                )
+            assert locked.value.orig.sqlstate == "55P03"
+
+            recovery = pool.submit(
+                recovery_client.post, RECOVERY_VERIFY_URL, json={"challenge": challenge}
+            )
+            assert recovery_lock_requested.wait(timeout=5)
+        finally:
+            release_worker.set()
+        assert resend.result(timeout=10) == (reference, "Sent")
+        verified = recovery.result(timeout=10)
+
+    assert verified.status_code == 200, verified.text
+    assert client.get(delivery_url).json() == {"emailDeliveryStatus": "Sent"}
+    assert len(resend_tokens) == len(recovered_tokens) == 1
+    assert client.post(TRACKING_VIEW_URL, json={"token": resend_tokens[0]}).status_code == 404
+    assert client.post(TRACKING_VIEW_URL, json={"token": recovered_tokens[0]}).status_code == 200
