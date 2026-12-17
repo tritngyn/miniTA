@@ -1,0 +1,31 @@
+x-azure-ca: &azure-ca
+  /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/azure-postgresql-roots.pem:ro
+
+services:
+  db:
+    profiles: [local-postgres]
+
+  migrate:
+    depends_on: !reset {}
+    environment:
+      DATABASE_URL: ${MIGRATION_DATABASE_URL:?Set MIGRATION_DATABASE_URL}
+    volumes:
+      - *azure-ca
+
+  api:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+    volumes:
+      - *azure-ca
+
+  matching:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+    volumes:
+      - *azure-ca
+
+  tracking-email:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+    volumes:
+      - *azure-ca
