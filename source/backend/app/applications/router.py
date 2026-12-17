@@ -9,14 +9,14 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, EmailStr, Field, TypeAdapter, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.applications.models import ACTIVE_APPLICATION, Application, ApplicationWorkItem
 from app.applications.pdf import MAX_CV_BYTES, validate_cv
 from app.applications.upload_limit import BoundedUploadRoute
 from app.config import get_settings
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.errors import AppError
 from app.jobs.models import Job
 
@@ -74,6 +74,31 @@ def remove_rolled_back_cv(path: Path) -> None:
         path.unlink(missing_ok=True)
     except OSError:
         logger.exception("Could not remove incomplete CV %s", path.name)
+
+
+def lock_application_cv(db: Session, application_id: str) -> None:
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"minita:cv:{application_id}"},
+    )
+
+
+def reconcile_cv_after_commit_error(application_id: str, target: Path) -> None:
+    try:
+        with SessionLocal.begin() as verification_db:
+            verification_db.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
+            verification_db.execute(text("SET LOCAL lock_timeout = '2s'"))
+            # A separate SELECT sees the original transaction's final state
+            # after that transaction releases the advisory lock.
+            lock_application_cv(verification_db, application_id)
+            committed_application_id = verification_db.scalar(
+                select(Application.id).where(Application.id == application_id)
+            )
+    except (SQLAlchemyError, OSError):
+        return
+
+    if committed_application_id is None:
+        remove_rolled_back_cv(target)
 
 
 @router.post("/{slug}/applications", status_code=201, response_model=SubmissionOut)
@@ -166,6 +191,7 @@ def submit_application(
     ])
     db.flush()
 
+    lock_application_cv(db, application_id)
     storage = Path(get_settings().cv_storage_dir)
     target = storage / cv_key
     created = False
@@ -180,11 +206,17 @@ def submit_application(
             remove_rolled_back_cv(target)
         raise AppError(503, "CV_STORAGE_UNAVAILABLE", "Could not save the CV. Try again.") from exc
 
-    # Do not delete the file when the database commit outcome is uncertain.
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         remove_rolled_back_cv(target)
+        raise
+    except (SQLAlchemyError, OSError):
+        try:
+            db.rollback()
+        except (SQLAlchemyError, OSError):
+            pass
+        reconcile_cv_after_commit_error(application_id, target)
         raise
     return SubmissionOut(applicationId=application_id, referenceCode=reference_code)

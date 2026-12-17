@@ -168,6 +168,39 @@ def test_cv_is_preserved_when_commit_succeeds_but_acknowledgment_is_lost(
     assert response.status_code == 500, response.text
     assert_submission(upload_data, tmp_path, 1)
 
+def test_cv_is_removed_when_connection_lost_before_commit(
+    upload_data, tmp_path, monkeypatch
+):
+    from app.db import get_db
+
+    form_data, pdf = upload_data
+    written_files = []
+
+    def lose_connection_before_commit():
+        written_files.extend(tmp_path.iterdir())
+        assert len(written_files) == 1
+        assert written_files[0].read_bytes() == pdf
+        raise ConnectionError("test: connection lost before commit")
+
+    with SessionLocal() as session, TestClient(
+        app, raise_server_exceptions=False
+    ) as client:
+        monkeypatch.setattr(session, "commit", lose_connection_before_commit)
+        monkeypatch.setitem(app.dependency_overrides, get_db, lambda: session)
+
+        response = submit(client, upload_data)
+
+    assert response.status_code == 500, response.text
+
+    with SessionLocal() as verification_session:
+        application = verification_session.scalar(
+            select(Application).where(Application.email == form_data["email"])
+        )
+        assert application is None
+
+    assert len(written_files) == 1
+    assert list(tmp_path.iterdir()) == [], "CV remained after database rollback"
+
 def test_upload_boundaries_preserve_exact_cv_limit(client, upload_data):
     data, pdf = upload_data
     eof = pdf.rindex(b"%%EOF")
