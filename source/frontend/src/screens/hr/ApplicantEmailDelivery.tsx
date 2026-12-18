@@ -45,7 +45,11 @@ export function ApplicantEmailDelivery({ applicationId }: { applicationId: strin
       if (!signal.aborted) setStatus(result.emailDeliveryStatus);
     } catch (cause) {
       if (signal.aborted) return;
-      setStatus(null);
+      const temporaryReadFailure = !resendToken && cause instanceof ApiError &&
+        (cause.status === 0 || cause.status === 408 || cause.status === 429 || cause.status >= 500);
+      setStatus((previous) =>
+        temporaryReadFailure && (previous === 'Queued' || previous === 'Unknown') ? previous : null,
+      );
       setError(cause instanceof Error ? cause.message : 'The email delivery request failed.');
       if (cause instanceof ApiError && cause.status === 401) void refreshSession();
     } finally {
