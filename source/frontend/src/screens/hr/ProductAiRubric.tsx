@@ -132,9 +132,10 @@ export function ProductAiRubricReview() {
   const { key, state } = useLocation();
   const preview = state as AiRubricPreview | null;
   if (jobId && preview?.jobId === jobId) {
-    if (API_MODE === 'real' && Array.isArray(preview.criteria) && preview.criteria.length > 0) {
+    if (API_MODE === 'real' && preview.baseline !== undefined && Array.isArray(preview.criteria) && preview.criteria.length > 0) {
       return (
-        <ProductRubricBuilder key={key} aiCriteria={preview.criteria} aiManualReviewItems={preview.manualReviewItems} />
+        <ProductRubricBuilder key={key} aiCriteria={preview.criteria} aiManualReviewItems={preview.manualReviewItems}
+          previewBaseline={preview.baseline} />
       );
     }
 

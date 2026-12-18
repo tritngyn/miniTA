@@ -64,8 +64,8 @@ interface QuestionDraft {
 interface RubricEditorDraft {
   criteria: CriterionDraft[];
   rubricDirty: boolean;
-  savedRubricId?: string;
-  savedRubricRevision?: number;
+  baseline: AiRubricPreview['baseline'];
+  questions?: QuestionDraft[];
   aiContext: AiRubricContextResponse | null;
   requiredQualifications: string;
   preferredQualifications: string;
@@ -157,10 +157,12 @@ function ActiveRubricSummary({ rubric }: { rubric: RubricResponse }) {
 
 export function ProductRubricBuilder({
   aiCriteria,
+  previewBaseline,
   aiManualReviewItems,
   openAiOnLoad = false,
 }: {
   aiCriteria?: (RubricCriterionInput | AiRubricCriterion)[];
+  previewBaseline?: AiRubricPreview['baseline'];
   aiManualReviewItems?: AiManualReviewItem[];
   openAiOnLoad?: boolean;
 } = {}) {
@@ -236,6 +238,11 @@ export function ProductRubricBuilder({
     setConflictStale(false);
     setFieldErrors({});
     try {
+      if (previewBaseline !== undefined) {
+        clearEditorDraft();
+        navigate(`/jobs/${encodeURIComponent(jobId)}/rubric`, { replace: true });
+        return;
+      }
       const result = await jobsApi.get(jobId);
       clearEditorDraft();
       hydrateJob(result);
@@ -244,7 +251,7 @@ export function ProductRubricBuilder({
     } finally {
       setLoading(false);
     }
-  }, [jobId, hydrateJob, clearEditorDraft]);
+  }, [jobId, hydrateJob, clearEditorDraft, previewBaseline, navigate]);
 
   useEffect(() => {
     let active = true;
@@ -262,6 +269,9 @@ export function ProductRubricBuilder({
         if (!active) return;
         hydrateJob(result, aiCriteria);
         const editorDraft = restoredEditorDraft.current;
+        if (result.status === 'Draft' && editorDraft?.questions) {
+          setQuestions(editorDraft.questions);
+        }
         if (!aiCriteria && editorDraft?.rubricDirty &&
             (result.status === 'Draft' || (result.status === 'Published' && result.draftRubric))) {
           setCriteria(editorDraft.criteria);
@@ -407,14 +417,22 @@ export function ProductRubricBuilder({
         responsibilities: aiResponsibilitiesText.trim() || null,
       });
       if (!controller.signal.aborted) {
+        const previous = restoredEditorDraft.current;
+        const baseline = previous?.rubricDirty
+          ? previous.baseline
+          : savedDraft ? { id: savedDraft.id, revision: savedDraft.revision } : null;
         if (user && jobId) {
-          const baseline = restoredEditorDraft.current?.rubricDirty ? restoredEditorDraft.current : undefined;
+          const questionsChanged = questions.length !== job.screeningQuestions.length ||
+            questions.some((question, index) => {
+              const saved = job.screeningQuestions[index];
+              return question.id !== saved.id || question.prompt !== saved.prompt || question.isRequired !== saved.isRequired;
+            });
           const drafts = rubricEditorDrafts.get(user) ?? new Map<string, RubricEditorDraft>();
           drafts.set(jobId, {
             criteria,
             rubricDirty,
-            savedRubricId: baseline ? baseline.savedRubricId : savedDraft?.id,
-            savedRubricRevision: baseline ? baseline.savedRubricRevision : savedDraft?.revision,
+            baseline,
+            questions: questionsChanged ? questions : undefined,
             aiContext: aiContextMeta,
             requiredQualifications: aiRequiredText,
             preferredQualifications: aiPreferredText,
@@ -425,6 +443,7 @@ export function ProductRubricBuilder({
         navigate(`/jobs/${encodeURIComponent(job.id)}/rubric/ai/review`, {
           state: {
             jobId: job.id,
+            baseline,
             criteria: preview.criteria,
             manualReviewItems: preview.manualReviewItems ?? [],
           } satisfies AiRubricPreview,
@@ -463,8 +482,9 @@ export function ProductRubricBuilder({
     if (!job || !canEditCriteria) return;
 
     const editorDraft = restoredEditorDraft.current;
-    if (editorDraft?.rubricDirty &&
-        (editorDraft.savedRubricId !== savedDraft?.id || editorDraft.savedRubricRevision !== savedDraft?.revision)) {
+    const baseline = editorDraft?.rubricDirty ? editorDraft.baseline : previewBaseline;
+    if (baseline !== undefined &&
+        (baseline?.id !== savedDraft?.id || baseline?.revision !== savedDraft?.revision)) {
       setConflictStale(true);
       setError('The saved rubric has changed. Copy any edits you want to keep before reloading the latest version.');
       return;

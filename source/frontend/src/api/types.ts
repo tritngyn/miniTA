@@ -150,6 +150,7 @@ export interface AiRubricDraftResponse {
 
 export interface AiRubricPreview {
   jobId: string;
+  baseline: Pick<RubricResponse, 'id' | 'revision'> | null;
   criteria: AiRubricCriterion[];
   manualReviewItems?: AiManualReviewItem[];
 }
