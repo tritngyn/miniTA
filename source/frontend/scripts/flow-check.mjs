@@ -162,6 +162,10 @@ async function checkRecruiterResend(realBaseUrl) {
       await applicantPage.route(`${apiPath}/status-history`, (route) => route.fulfill({ json: { items: [] } }));
       await applicantPage.route(deliveryPath, async (route) => {
         delivery.reads.push(route.request());
+        if (delivery.failNextRead) {
+          delivery.failNextRead = false;
+          return route.fulfill({ status: 503, json: { code: 'BUSY', message: 'Try again later.' } });
+        }
         await delivery.readGate;
         await route.fulfill({ json: { emailDeliveryStatus: delivery.status } });
       });
@@ -254,12 +258,17 @@ async function checkRecruiterResend(realBaseUrl) {
     await unknown.waitFor();
     const initialReads = delivery.reads.length;
 
-    // Observe repeated Unknown responses through t=25s without extending the original window.
+    // A failed poll must not extend the original deadline.
+    delivery.failNextRead = true;
     for (let poll = 0; poll < 5; poll += 1) {
       const response = applicantPage.waitForResponse((reply) => reply.url() === deliveryPath && reply.request().method() === 'GET');
       await applicantPage.clock.runFor(5000);
       await response;
       await refreshEnabled.waitFor();
+      if (poll === 0) {
+        await section.getByRole('alert').waitFor();
+        assert(await unknown.isVisible(), 'A failed GET must preserve Unknown');
+      }
     }
     const readsBeforeDeadline = delivery.reads.length;
     assert(readsBeforeDeadline === initialReads + 5, 'Unknown should be checked every five seconds before the deadline');
@@ -279,6 +288,19 @@ async function checkRecruiterResend(realBaseUrl) {
     assert(delivery.reads.length === readsBeforeDeadline + 1 && delivery.writes.length === 0, 'Refresh status must allow one GET without restarting polling or sending a POST');
     assert(await guidance.isVisible() && await resend.isDisabled(), 'A manual Unknown response must keep recovery guidance and Resend disabled');
   }, { initialStatus: 'Unknown', freezeClock: true }));
+
+  await check('recruiter resend: Queued survives a failed GET and resumes polling', () => withApplicant('Recruiter', async ({ applicantPage, delivery, section, resend }) => {
+    const queued = section.getByText('Queued', { exact: true });
+    await queued.waitFor();
+    delivery.failNextRead = true;
+    await applicantPage.clock.runFor(5000);
+    await section.getByRole('alert').waitFor();
+    assert(await queued.isVisible() && await resend.isDisabled(), 'Keep Queued during a transient error');
+    delivery.status = 'Sent';
+    await applicantPage.clock.runFor(5000);
+    await section.getByText('Sent', { exact: true }).waitFor();
+    assert(delivery.writes.length === 0 && await section.getByRole('alert').count() === 0, 'Recovery must only retry GET');
+  }, { initialStatus: 'Queued', freezeClock: true }));
 
   await check('recruiter resend: Hiring Manager sees no delivery status or Resend button', () => withApplicant('HiringManager', async ({ applicantPage, delivery, section, resend }) => {
     await applicantPage.getByText('No status changes yet.').waitFor();
