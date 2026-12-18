@@ -29,6 +29,7 @@ import type {
   RubricCriterionInput,
   RubricResponse,
   ScreeningQuestionInput,
+  StaffUser,
 } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
@@ -59,6 +60,20 @@ interface QuestionDraft {
   isRequired: boolean;
   displayOrder?: number;
 }
+
+interface RubricEditorDraft {
+  criteria: CriterionDraft[];
+  rubricDirty: boolean;
+  savedRubricId?: string;
+  savedRubricRevision?: number;
+  aiContext: AiRubricContextResponse | null;
+  requiredQualifications: string;
+  preferredQualifications: string;
+  responsibilities: string;
+}
+
+// Keep the original editor state across navigation to and from AI review in this session.
+const rubricEditorDrafts = new WeakMap<StaffUser, Map<string, RubricEditorDraft>>();
 
 const CRITERION_TYPE_LABELS: Record<CriterionType, string> = {
   required_skill: 'Required skill',
@@ -153,7 +168,11 @@ export function ProductRubricBuilder({
   const [searchParams] = useScreenSearchParams();
   const jobId = searchParams.get('job');
   const validationScenario = searchParams.get('state') === 'error';
-  const { csrfToken, refreshSession } = useAuth();
+  const { user, csrfToken, refreshSession } = useAuth();
+  const [originalEditorDraft] = useState(() => (
+    user && jobId && !aiCriteria ? rubricEditorDrafts.get(user)?.get(jobId) : undefined
+  ));
+  const restoredEditorDraft = useRef(originalEditorDraft);
   const [job, setJob] = useState<JobResponse | null>(null);
   const [criteria, setCriteria] = useState<CriterionDraft[]>([]);
   const [questions, setQuestions] = useState<QuestionDraft[]>([]);
@@ -165,12 +184,12 @@ export function ProductRubricBuilder({
   const [approving, setApproving] = useState(false);
   const [generatingDraft, setGeneratingDraft] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [aiPanelOpen, setAiPanelOpen] = useState(openAiOnLoad);
+  const [aiPanelOpen, setAiPanelOpen] = useState(openAiOnLoad || Boolean(originalEditorDraft));
   const [loadingAiContext, setLoadingAiContext] = useState(false);
-  const [aiContextMeta, setAiContextMeta] = useState<AiRubricContextResponse | null>(null);
-  const [aiRequiredText, setAiRequiredText] = useState('');
-  const [aiPreferredText, setAiPreferredText] = useState('');
-  const [aiResponsibilitiesText, setAiResponsibilitiesText] = useState('');
+  const [aiContextMeta, setAiContextMeta] = useState<AiRubricContextResponse | null>(originalEditorDraft?.aiContext ?? null);
+  const [aiRequiredText, setAiRequiredText] = useState(originalEditorDraft?.requiredQualifications ?? '');
+  const [aiPreferredText, setAiPreferredText] = useState(originalEditorDraft?.preferredQualifications ?? '');
+  const [aiResponsibilitiesText, setAiResponsibilitiesText] = useState(originalEditorDraft?.responsibilities ?? '');
   const [rubricDirty, setRubricDirty] = useState(false);
   const [conflictStale, setConflictStale] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -205,6 +224,11 @@ export function ProductRubricBuilder({
     );
   }, []);
 
+  const clearEditorDraft = useCallback(() => {
+    restoredEditorDraft.current = undefined;
+    if (user && jobId) rubricEditorDrafts.get(user)?.delete(jobId);
+  }, [user, jobId]);
+
   const reloadJob = useCallback(async () => {
     if (!jobId) return;
     setLoading(true);
@@ -213,13 +237,14 @@ export function ProductRubricBuilder({
     setFieldErrors({});
     try {
       const result = await jobsApi.get(jobId);
+      clearEditorDraft();
       hydrateJob(result);
     } catch (cause) {
       setError(messageFor(cause));
     } finally {
       setLoading(false);
     }
-  }, [jobId, hydrateJob]);
+  }, [jobId, hydrateJob, clearEditorDraft]);
 
   useEffect(() => {
     let active = true;
@@ -236,6 +261,12 @@ export function ProductRubricBuilder({
       .then((result) => {
         if (!active) return;
         hydrateJob(result, aiCriteria);
+        const editorDraft = restoredEditorDraft.current;
+        if (!aiCriteria && editorDraft?.rubricDirty &&
+            (result.status === 'Draft' || (result.status === 'Published' && result.draftRubric))) {
+          setCriteria(editorDraft.criteria);
+          setRubricDirty(true);
+        }
       })
       .catch((cause: unknown) => {
         if (active) setError(messageFor(cause));
@@ -306,7 +337,7 @@ export function ProductRubricBuilder({
 
   const loadedJobId = job?.id;
   useEffect(() => {
-    if (API_MODE !== 'real' || !loadedJobId || !canEditCriteria || !aiPanelOpen) return;
+    if (API_MODE !== 'real' || !loadedJobId || !canEditCriteria || !aiPanelOpen || originalEditorDraft) return;
 
     const controller = new AbortController();
     setLoadingAiContext(true);
@@ -325,7 +356,7 @@ export function ProductRubricBuilder({
       if (!controller.signal.aborted) setLoadingAiContext(false);
     });
     return () => controller.abort();
-  }, [aiPanelOpen, canEditCriteria, loadedJobId, refreshSession]);
+  }, [aiPanelOpen, canEditCriteria, loadedJobId, originalEditorDraft, refreshSession]);
 
   const startPublishedDraft = async () => {
     if (!job || !isPublishedJob || !csrfToken || rubricBusy) return;
@@ -376,6 +407,21 @@ export function ProductRubricBuilder({
         responsibilities: aiResponsibilitiesText.trim() || null,
       });
       if (!controller.signal.aborted) {
+        if (user && jobId) {
+          const baseline = restoredEditorDraft.current?.rubricDirty ? restoredEditorDraft.current : undefined;
+          const drafts = rubricEditorDrafts.get(user) ?? new Map<string, RubricEditorDraft>();
+          drafts.set(jobId, {
+            criteria,
+            rubricDirty,
+            savedRubricId: baseline ? baseline.savedRubricId : savedDraft?.id,
+            savedRubricRevision: baseline ? baseline.savedRubricRevision : savedDraft?.revision,
+            aiContext: aiContextMeta,
+            requiredQualifications: aiRequiredText,
+            preferredQualifications: aiPreferredText,
+            responsibilities: aiResponsibilitiesText,
+          });
+          rubricEditorDrafts.set(user, drafts);
+        }
         navigate(`/jobs/${encodeURIComponent(job.id)}/rubric/ai/review`, {
           state: {
             jobId: job.id,
@@ -415,6 +461,14 @@ export function ProductRubricBuilder({
     setFieldErrors({});
     setConflictStale(false);
     if (!job || !canEditCriteria) return;
+
+    const editorDraft = restoredEditorDraft.current;
+    if (editorDraft?.rubricDirty &&
+        (editorDraft.savedRubricId !== savedDraft?.id || editorDraft.savedRubricRevision !== savedDraft?.revision)) {
+      setConflictStale(true);
+      setError('The saved rubric has changed. Copy any edits you want to keep before reloading the latest version.');
+      return;
+    }
 
     const nextErrors: Record<string, string> = {};
     if (criteria.length === 0) nextErrors.criteria = 'Add at least one criterion.';
@@ -467,6 +521,7 @@ export function ProductRubricBuilder({
             },
             csrfToken,
           );
+      clearEditorDraft();
       if (aiCriteria && API_MODE === 'real') {
         navigate(`/jobs/${encodeURIComponent(job.id)}/rubric`, { replace: true });
         return;
@@ -557,6 +612,7 @@ export function ProductRubricBuilder({
         csrfToken,
         publishedDraft.revision,
       );
+      clearEditorDraft();
       setDiscardDialogOpen(false);
       hydrateJob(updated);
       setNotice(

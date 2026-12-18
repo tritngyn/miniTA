@@ -1068,6 +1068,19 @@ try {
         mutations[1].body.preferredQualifications === context.preferredQualifications &&
         mutations[1].body.responsibilities === context.responsibilities, 'Generate must send the confirmed scoring passages');
 
+      await realPage.goBack();
+      await realPage.waitForURL(`${realBaseUrl}${path}/ai#manual-rubric-criteria-heading`);
+      const manualCriterion = realPage.locator('#criterion-description-0');
+      const requiredQualifications = realPage.getByLabel('Required qualifications');
+      await manualCriterion.waitFor();
+      assert(await manualCriterion.inputValue() === 'Manual JavaScript', 'Back must restore the unsaved manual criterion');
+      assert(await requiredQualifications.inputValue() === 'Build accessible interfaces with React. Use TypeScript.',
+        'Back must restore edited required qualifications');
+      assert(mutations.length === 2, 'Generate and Back must not save or approve a rubric');
+      await realPage.goForward();
+      await realPage.waitForURL(`${realBaseUrl}${path}/ai/review`);
+      await realPage.getByRole('heading', { name: 'Review AI rubric draft' }).waitFor();
+
       await realPage.locator('#criterion-description-0').fill('React development');
       await realPage.locator('#criterion-aliases-0').fill('ReactJS, React.js');
       await realPage.locator('#criterion-weight-1').fill('0');
@@ -1122,7 +1135,7 @@ try {
     await page.getByText('Rubric approved.').waitFor();
   });
 
-  await check('product rubric: screening questions save required flags; Published and Closed rubrics are read-only', async () => {
+  await check('product rubric: Draft screening questions retain the required flag after reopening', async () => {
     await productLogin();
     await spaGo('/jobs/JOB-PD/rubric');
     await page.getByRole('button', { name: 'Add question' }).click();
@@ -1132,12 +1145,32 @@ try {
     await page.getByText('Screening questions saved.').waitFor();
     await spaGo('/jobs/JOB-PD/rubric');
     assert(!(await page.getByLabel('Required').isChecked()), 'the optional screening question setting should persist');
+  });
+
+  await check('product rubric: Published editing creates a draft while the active rubric stays unchanged', async () => {
+    await productLogin();
     await spaGo('/jobs/JOB-UIX/rubric');
-    await page.getByText('Rubrics are read-only after publication or closure.').waitFor();
-    assert(await page.locator('#criterion-description-0').isDisabled(), 'Published rubric criteria must be disabled');
-    assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'Published rubric must not expose save');
+    const activeRubric = page.getByRole('table', { name: 'Active rubric version 1' });
+    await activeRubric.waitFor();
+    const activeCriteria = await activeRubric.innerText();
+    const save = page.getByRole('button', { name: 'Save rubric draft' });
+    assert(await save.count() === 0, 'Published job must require a draft before saving edits');
+    await page.getByRole('button', { name: 'Edit rubric', exact: true }).click();
+    await page.getByRole('heading', { name: 'Edit rubric draft (v2)' }).waitFor();
+    const draftCriterion = page.locator('#criterion-description-0');
+    assert(await draftCriterion.isEnabled(), 'criteria in the new draft must be editable');
+    await draftCriterion.fill('Draft-only criterion');
+    await save.click();
+    await page.getByText(/Draft v2 saved/).waitFor();
+    assert(await activeRubric.innerText() === activeCriteria, 'starting and saving a draft must preserve the active rubric');
+  });
+
+  await check('product rubric: Closed jobs display read-only criteria without a save action', async () => {
+    await productLogin();
     await spaGo('/jobs/JOB-PMM/rubric');
-    await page.getByText('Rubrics are read-only after publication or closure.').waitFor();
+    await page.getByText('Rubrics are read-only after job closure.').waitFor();
+    assert(await page.getByRole('button', { name: 'Edit rubric', exact: true }).count() === 0, 'Closed job must not offer a new draft');
+    assert(await page.getByRole('button', { name: 'Add criterion' }).count() === 0, 'Closed rubric criteria are read-only');
     assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'Closed rubric must not expose save');
   });
 
