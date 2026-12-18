@@ -136,13 +136,18 @@ async function checkRecruiterResend(realBaseUrl) {
   const sessionCookie = 'synthetic-email-session';
   const csrfToken = 'synthetic-email-csrf';
 
-  async function withApplicant(role, run) {
+  async function withApplicant(role, run, { initialStatus = 'Failed', freezeClock = false } = {}) {
     const applicantContext = await browser.newContext();
-    const delivery = { status: 'Failed', reads: [], writes: [], conflict: false, readGate: undefined, postGate: undefined };
+    const delivery = { status: initialStatus, reads: [], writes: [], conflict: false, readGate: undefined, postGate: undefined };
     try {
       await applicantContext.addCookies([{ name: 'minita_session', value: sessionCookie, url: realBaseUrl, httpOnly: true }]);
       const applicantPage = await applicantContext.newPage();
       applicantPage.setDefaultTimeout(10000);
+      if (freezeClock) {
+        const time = new Date('2026-12-18T12:00:00Z');
+        await applicantPage.clock.install({ time });
+        await applicantPage.clock.pauseAt(new Date(time.getTime() + 60_000));
+      }
       await applicantPage.route('**/api/auth/session', (route) => route.fulfill({ json: {
         user: { id: 'email-test-user', name: 'Test Staff', email: 'staff@example.test', role }, csrfToken,
       } }));
@@ -186,8 +191,9 @@ async function checkRecruiterResend(realBaseUrl) {
     assert(await resend.isEnabled(), 'Resend should be enabled for Failed delivery');
     const postGate = Promise.withResolvers();
     delivery.postGate = postGate.promise;
+    const postStarted = applicantPage.waitForRequest(`${deliveryPath}/resend`);
+    const readsBeforeResend = delivery.reads.length;
     try {
-      const postStarted = applicantPage.waitForRequest(`${deliveryPath}/resend`);
       await resend.evaluate((button) => { button.click(); button.click(); });
       const post = await postStarted;
       const headers = await post.allHeaders();
@@ -199,12 +205,14 @@ async function checkRecruiterResend(realBaseUrl) {
     }
     await section.getByText('Queued', { exact: true }).waitFor();
     assert(await resend.isDisabled(), 'Queued deliveries cannot be resent');
-    assert(delivery.reads.length === 1 && delivery.reads[0].method() === 'GET', 'Queued must appear from the 202 before the next GET');
+    assert(delivery.reads.length === readsBeforeResend, 'Queued must appear from the 202 before the next GET');
     delivery.status = 'Sent';
+    await applicantPage.clock.runFor(5000);
     await section.getByText('Sent', { exact: true }).waitFor();
-    assert(delivery.reads.length > 1 && delivery.reads.every((request) => request.method() === 'GET'), 'Sent must be confirmed by GET');
+    const readsAfterResend = delivery.reads.slice(readsBeforeResend);
+    assert(readsAfterResend.length > 0 && readsAfterResend.every((request) => request.method() === 'GET'), 'Sent must be confirmed by a new GET after the POST');
     assert(delivery.writes.length === 1 && await resend.isDisabled(), 'Rapid clicks must queue only one email');
-  }));
+  }, { freezeClock: true }));
 
   await check('recruiter resend: 409 EMAIL_RESEND_NOT_ALLOWED reloads the delivery status', () => withApplicant('Recruiter', async ({ applicantPage, delivery, section, resend }) => {
     await section.getByText('Failed', { exact: true }).waitFor();
@@ -224,6 +232,53 @@ async function checkRecruiterResend(realBaseUrl) {
     assert(await resend.isDisabled(), 'Resend must reflect the refreshed Unknown state');
     assert(delivery.reads.length >= 2 && delivery.writes.length === 1, 'The conflict must cause a GET without a second POST');
   }));
+
+  await check('recruiter resend: Unknown polls until GET reports Sent', () => withApplicant('Recruiter', async ({ applicantPage, delivery, section, resend }) => {
+    await section.getByText('Unknown', { exact: true }).waitFor();
+    assert(await resend.isDisabled(), 'Unknown deliveries cannot be resent');
+    const readsBeforePoll = delivery.reads.length;
+    delivery.status = 'Sent';
+    await applicantPage.clock.runFor(5000);
+    await section.getByText('Sent', { exact: true }).waitFor();
+    assert(delivery.reads.length === readsBeforePoll + 1, 'Polling must confirm Sent with a new GET');
+    assert(await resend.isDisabled(), 'Sent deliveries cannot be resent');
+    await applicantPage.clock.runFor(30_000);
+    assert(delivery.reads.length === readsBeforePoll + 1 && delivery.writes.length === 0, 'Polling must stop at Sent without a POST');
+  }, { initialStatus: 'Unknown', freezeClock: true }));
+
+  await check('recruiter resend: persistent Unknown stops polling 30 seconds after first observation', () => withApplicant('Recruiter', async ({ applicantPage, delivery, section, resend }) => {
+    const unknown = section.getByText('Unknown', { exact: true });
+    const guidance = section.getByText('ask them to use tracking recovery', { exact: false });
+    const refresh = section.getByRole('button', { name: 'Refresh status' });
+    const refreshEnabled = refresh.and(applicantPage.locator(':enabled'));
+    await unknown.waitFor();
+    const initialReads = delivery.reads.length;
+
+    // Observe repeated Unknown responses through t=25s without extending the original window.
+    for (let poll = 0; poll < 5; poll += 1) {
+      const response = applicantPage.waitForResponse((reply) => reply.url() === deliveryPath && reply.request().method() === 'GET');
+      await applicantPage.clock.runFor(5000);
+      await response;
+      await refreshEnabled.waitFor();
+    }
+    const readsBeforeDeadline = delivery.reads.length;
+    assert(readsBeforeDeadline === initialReads + 5, 'Unknown should be checked every five seconds before the deadline');
+    await applicantPage.clock.runFor(4999);
+    assert(!await guidance.isVisible(), 'Recovery guidance should wait until the 30-second deadline');
+    await applicantPage.clock.runFor(1);
+    await guidance.waitFor();
+    assert(await unknown.isVisible() && await refresh.isEnabled() && await resend.isDisabled(), 'Expired Unknown must keep Refresh status available and Resend disabled');
+
+    await applicantPage.clock.runFor(30_000);
+    assert(delivery.reads.length === readsBeforeDeadline, 'Automatic GETs must stop at the original deadline');
+    const manualResponse = applicantPage.waitForResponse((reply) => reply.url() === deliveryPath && reply.request().method() === 'GET');
+    await refresh.dispatchEvent('click');
+    await manualResponse;
+    await refreshEnabled.waitFor();
+    await applicantPage.clock.runFor(5000);
+    assert(delivery.reads.length === readsBeforeDeadline + 1 && delivery.writes.length === 0, 'Refresh status must allow one GET without restarting polling or sending a POST');
+    assert(await guidance.isVisible() && await resend.isDisabled(), 'A manual Unknown response must keep recovery guidance and Resend disabled');
+  }, { initialStatus: 'Unknown', freezeClock: true }));
 
   await check('recruiter resend: Hiring Manager sees no delivery status or Resend button', () => withApplicant('HiringManager', async ({ applicantPage, delivery, section, resend }) => {
     await applicantPage.getByText('No status changes yet.').waitFor();

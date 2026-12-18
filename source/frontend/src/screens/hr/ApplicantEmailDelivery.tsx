@@ -8,11 +8,15 @@ import { Callout } from '../../components/Callout';
 import { Section } from '../../components/PageHeader';
 import { Surface } from '../../components/Surface';
 
+const POLL_INTERVAL_MS = 5000;
+const UNKNOWN_POLL_LIMIT_MS = 30_000;
+
 export function ApplicantEmailDelivery({ applicationId }: { applicationId: string }) {
   const { csrfToken, refreshSession } = useAuth();
   const [status, setStatus] = useState<EmailDeliveryStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [unknownPollingExpired, setUnknownPollingExpired] = useState(false);
   const pendingRequest = useRef<AbortController | null>(null);
 
   const requestDelivery = useCallback(async (resendToken?: string) => {
@@ -61,12 +65,22 @@ export function ApplicantEmailDelivery({ applicationId }: { applicationId: strin
   }, [requestDelivery]);
 
   useEffect(() => {
+    setUnknownPollingExpired(false);
     // The worker can report Unknown while SMTP is still in progress.
     if (status !== 'Queued' && status !== 'Unknown') return;
-    const timer = window.setInterval(() => {
+    const unknownDeadline = status === 'Unknown' ? performance.now() + UNKNOWN_POLL_LIMIT_MS : null;
+    const pollTimer = window.setInterval(() => {
+      if (unknownDeadline !== null && performance.now() >= unknownDeadline) return;
       if (document.visibilityState === 'visible') void requestDelivery();
-    }, 5000);
-    return () => window.clearInterval(timer);
+    }, POLL_INTERVAL_MS);
+    const deadlineTimer = unknownDeadline === null ? undefined : window.setTimeout(() => {
+      window.clearInterval(pollTimer);
+      setUnknownPollingExpired(true);
+    }, UNKNOWN_POLL_LIMIT_MS);
+    return () => {
+      window.clearInterval(pollTimer);
+      window.clearTimeout(deadlineTimer);
+    };
   }, [status, requestDelivery]);
 
   const canResend = status === 'Failed' && !busy && Boolean(csrfToken);
@@ -77,6 +91,11 @@ export function ApplicantEmailDelivery({ applicationId }: { applicationId: strin
         <Box sx={{ display: 'grid', gap: 1.5 }}>
           <p role="status" style={{ margin: 0 }}>{status ?? (error ? 'Unavailable' : 'Loading email delivery status…')}</p>
           {error && <Callout variant="error" role="alert" title="Email delivery request failed">{error}</Callout>}
+          {status === 'Unknown' && unknownPollingExpired && (
+            <Callout role="status">
+              If the candidate hasn’t received the email, ask them to use tracking recovery to request a new link.
+            </Callout>
+          )}
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             <Button variant="outlined" size="small" disabled={!canResend} onClick={() => {
               if (canResend && csrfToken) void requestDelivery(csrfToken);
