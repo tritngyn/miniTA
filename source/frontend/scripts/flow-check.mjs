@@ -1045,6 +1045,11 @@ try {
       await realPage.waitForURL(`${realBaseUrl}${path}/ai#manual-rubric-criteria-heading`);
       await realPage.getByRole('button', { name: 'Add criterion' }).click();
       await realPage.locator('#criterion-description-0').fill('Manual JavaScript');
+      await realPage.getByRole('button', { name: 'Add question' }).click();
+      const question = realPage.locator('#screening-question-0');
+      await question.fill('Describe a project you led.');
+      const required = realPage.getByRole('checkbox', { name: 'Required', exact: true });
+      await required.uncheck();
       assert(mutations.length === 1, 'a failed generation and manual edits must not save or approve a rubric');
 
       failGeneration = false;
@@ -1074,6 +1079,8 @@ try {
       const requiredQualifications = realPage.getByLabel('Required qualifications');
       await manualCriterion.waitFor();
       assert(await manualCriterion.inputValue() === 'Manual JavaScript', 'Back must restore the unsaved manual criterion');
+      assert(await question.inputValue() === 'Describe a project you led.' && !await required.isChecked(),
+        'Back must restore unsaved screening questions and their required flags');
       assert(await requiredQualifications.inputValue() === 'Build accessible interfaces with React. Use TypeScript.',
         'Back must restore edited required qualifications');
       assert(mutations.length === 2, 'Generate and Back must not save or approve a rubric');
@@ -1103,6 +1110,21 @@ try {
       await realPage.getByText('Rubric approved.', { exact: true }).waitFor();
       assert(mutations.length === 5 && mutations[4].method === 'POST' && mutations[4].pathname === `/api${path}/approve`, 'Approve must send a separate POST for this job');
       assert(mutations.every(({ csrf }) => csrf === 'rubric-csrf-fixture'), 'all POST and PUT requests must use the CSRF token from the session');
+
+      // Reopen the original preview after another session has created or updated the rubric.
+      for (const baseline of [null, { id: job.rubric.id, revision: job.rubric.revision - 1 }]) {
+        await realPage.evaluate(({ state, baseline, path }) => {
+          state.usr.baseline = baseline;
+          window.history.replaceState(state, '', `${path}/ai/review`);
+        }, { state: reviewHistoryState, baseline, path });
+        await realPage.reload();
+        await save.click();
+        await realPage.getByText('Rubric draft changed in another session').waitFor();
+        assert(mutations.length === 5, 'A stale AI preview must not overwrite a newer rubric');
+        await realPage.getByRole('button', { name: 'Reload latest' }).click();
+        await realPage.waitForURL(`${realBaseUrl}${path}`);
+        await realPage.getByRole('button', { name: 'Approved', exact: true }).waitFor();
+      }
 
       await realPage.evaluate((state) => {
         window.history.replaceState(state, '', '/jobs/other-job/rubric/ai/review?job=job-ai-real');
