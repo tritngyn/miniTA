@@ -1,14 +1,14 @@
+from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi.responses import FileResponse
-
-from app.config import get_settings
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.applications.models import (
     Application,
+    ApplicationWorkItem,
     MatchResult,
     StatusChange,
 )
@@ -16,6 +16,7 @@ from app.applications.permissions import (
     application_scope,
     require_application_access,
 )
+from app.applications.semantic_matching import apply_decisions
 from app.applications.staff_schemas import (
     ApplicantDetailOut,
     ApplicantListOut,
@@ -27,22 +28,24 @@ from app.applications.staff_schemas import (
     ApplicationStatusUpdateOut,
     CriterionEvidenceOut,
     CvMetadataOut,
+    MatchingDecisionIn,
+    MatchingReviewOut,
     MatchState,
     ScreeningAnswerOut,
     StatusHistoryItemOut,
     StatusHistoryOut,
 )
+from app.applications.status_policy import get_allowed_transitions
+from app.applications.status_service import update_application_status
 from app.auth.dependencies import (
     AuthContext,
     get_auth_context,
     require_recruiter,
 )
-from app.applications.status_policy import get_allowed_transitions
-from app.applications.status_service import update_application_status
+from app.config import get_settings
 from app.db import get_db
 from app.errors import AppError
 from app.jobs.models import Job, Rubric, StaffUser
-
 
 router = APIRouter(
     prefix="/api/applications",
@@ -273,12 +276,16 @@ def get_application_detail(
             message="The associated job was not found.",
         )
 
-    # Retrieve the current matching result.
-    match_result = db.scalar(
-        select(MatchResult).where(
-            MatchResult.application_id == application.id,
-        )
-    )
+    # Read the queue, decision trail, score and evidence from one PostgreSQL snapshot.
+    work, match_result = db.execute(
+        select(ApplicationWorkItem, MatchResult)
+        .select_from(Application)
+        .outerjoin(ApplicationWorkItem, (ApplicationWorkItem.application_id == Application.id)
+                   & (ApplicationWorkItem.kind == "Matching"))
+        .outerjoin(MatchResult, MatchResult.application_id == Application.id)
+        .options(joinedload(MatchResult.criterion_matches))
+        .where(Application.id == application.id)
+    ).unique().one()
 
     match_state, match_score = _matching_summary(
         match_result
@@ -346,8 +353,78 @@ def get_application_detail(
         match_score=match_score,
         calculated_at=calculated_at,
         evidence=evidence,
+        matching_review=_review_details(work, match_result) if auth.user.role == "Recruiter" else None,
         permissions=_build_permissions(auth, job, application),
     )
+
+
+def _review_details(work: ApplicationWorkItem | None, result: MatchResult | None) -> MatchingReviewOut:
+    cache = (work.matching_cache or {}) if work and result and result.result_state == "Completed" else {}
+    proposals = dict(cache.get("suggestions", {}))
+    history = (work.matching_reviews or []) if work else []
+    for entry in history:
+        proposal = proposals.get(entry["criterionId"])
+        if proposal and entry["key"] == cache["key"] and entry["quote"] == proposal["quote"]:
+            proposals[entry["criterionId"]] = {
+                **proposal, "decision": "Accepted" if entry["accepted"] else "Rejected",
+            }
+    return MatchingReviewOut(
+        resultId=result.id if result else None,
+        queued=bool(work and work.status == "Queued"),
+        state=cache.get("state", "Keyword"),
+        suggestions=proposals,
+        history=[{k: v for k, v in entry.items() if k != "key"} for entry in history],
+    )
+
+
+def _lock_matching(db: Session, auth: AuthContext, application_id: str):
+    require_application_access(db=db, auth=auth, application_id=application_id)
+    work = db.get(ApplicationWorkItem, (application_id, "Matching"), with_for_update=True)
+    if work is None:
+        require_application_access(db=db, auth=auth, application_id=application_id, lock=True)
+        work = db.get(ApplicationWorkItem, (application_id, "Matching"), with_for_update=True)
+    if work is None:
+        work = ApplicationWorkItem(application_id=application_id, kind="Matching")
+        db.add(work)
+    result = db.scalar(select(MatchResult).where(MatchResult.application_id == application_id))
+    return work, result
+
+
+@router.post("/{application_id}/matching/rerun", status_code=202)
+def rerun_matching(
+    application_id: str,
+    auth: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+):
+    work, _ = _lock_matching(db, auth, application_id)
+    work.status = "Queued"
+    db.commit()
+    return {"queued": True}
+
+
+@router.post("/{application_id}/matching/decision")
+def review_evidence(
+    application_id: str,
+    payload: MatchingDecisionIn,
+    auth: AuthContext = Depends(require_recruiter),
+    db: Session = Depends(get_db),
+):
+    work, result = _lock_matching(db, auth, application_id)
+    review = _review_details(work, result)
+    proposal = review.suggestions.get(payload.criterion_id)
+    if (not result or review.queued or review.resultId != payload.result_id
+            or not proposal or proposal.get("decision")):
+        raise AppError(409, "STALE_MATCH", "Matching changed. Refresh the applicant before reviewing.")
+    row = next(item for item in result.criterion_matches if item.rubric_criterion_id == payload.criterion_id)
+    work.matching_reviews = [*(work.matching_reviews or []), {
+        "criterionId": payload.criterion_id, "label": row.criterion_label,
+        "key": work.matching_cache["key"], "quote": proposal["quote"], "reason": proposal["reason"],
+        "accepted": payload.accepted, "reviewer": auth.user.full_name, "reviewerId": auth.user.id,
+        "at": datetime.now(UTC).isoformat(),
+    }]
+    result.score_percent = apply_decisions(work, result.criterion_matches)
+    db.commit()
+    return {"saved": True}
 
 
 @router.get(
