@@ -22,12 +22,14 @@ import type {
   AiManualReviewItem,
   AiRubricContextResponse,
   AiRubricCriterion,
+  AiRubricPreview,
   AiSourceSection,
   CriterionType,
   JobResponse,
   RubricCriterionInput,
   RubricResponse,
   ScreeningQuestionInput,
+  StaffUser,
 } from '../../api/types';
 import { useAuth } from '../../auth/AuthProvider';
 import { Callout } from '../../components/Callout';
@@ -58,6 +60,20 @@ interface QuestionDraft {
   isRequired: boolean;
   displayOrder?: number;
 }
+
+interface RubricEditorDraft {
+  criteria: CriterionDraft[];
+  rubricDirty: boolean;
+  baseline: AiRubricPreview['baseline'];
+  questions?: QuestionDraft[];
+  aiContext: AiRubricContextResponse | null;
+  requiredQualifications: string;
+  preferredQualifications: string;
+  responsibilities: string;
+}
+
+// Keep the original editor state across navigation to and from AI review in this session.
+const rubricEditorDrafts = new WeakMap<StaffUser, Map<string, RubricEditorDraft>>();
 
 const CRITERION_TYPE_LABELS: Record<CriterionType, string> = {
   required_skill: 'Required skill',
@@ -141,16 +157,24 @@ function ActiveRubricSummary({ rubric }: { rubric: RubricResponse }) {
 
 export function ProductRubricBuilder({
   aiCriteria,
+  previewBaseline,
   aiManualReviewItems,
+  openAiOnLoad = false,
 }: {
   aiCriteria?: (RubricCriterionInput | AiRubricCriterion)[];
+  previewBaseline?: AiRubricPreview['baseline'];
   aiManualReviewItems?: AiManualReviewItem[];
+  openAiOnLoad?: boolean;
 } = {}) {
   const navigate = useNavigate();
   const [searchParams] = useScreenSearchParams();
   const jobId = searchParams.get('job');
   const validationScenario = searchParams.get('state') === 'error';
-  const { csrfToken, refreshSession } = useAuth();
+  const { user, csrfToken, refreshSession } = useAuth();
+  const [originalEditorDraft] = useState(() => (
+    user && jobId && !aiCriteria ? rubricEditorDrafts.get(user)?.get(jobId) : undefined
+  ));
+  const restoredEditorDraft = useRef(originalEditorDraft);
   const [job, setJob] = useState<JobResponse | null>(null);
   const [criteria, setCriteria] = useState<CriterionDraft[]>([]);
   const [questions, setQuestions] = useState<QuestionDraft[]>([]);
@@ -162,12 +186,12 @@ export function ProductRubricBuilder({
   const [approving, setApproving] = useState(false);
   const [generatingDraft, setGeneratingDraft] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [aiPanelOpen, setAiPanelOpen] = useState(openAiOnLoad || Boolean(originalEditorDraft));
   const [loadingAiContext, setLoadingAiContext] = useState(false);
-  const [aiContextMeta, setAiContextMeta] = useState<AiRubricContextResponse | null>(null);
-  const [aiRequiredText, setAiRequiredText] = useState('');
-  const [aiPreferredText, setAiPreferredText] = useState('');
-  const [aiResponsibilitiesText, setAiResponsibilitiesText] = useState('');
+  const [aiContextMeta, setAiContextMeta] = useState<AiRubricContextResponse | null>(originalEditorDraft?.aiContext ?? null);
+  const [aiRequiredText, setAiRequiredText] = useState(originalEditorDraft?.requiredQualifications ?? '');
+  const [aiPreferredText, setAiPreferredText] = useState(originalEditorDraft?.preferredQualifications ?? '');
+  const [aiResponsibilitiesText, setAiResponsibilitiesText] = useState(originalEditorDraft?.responsibilities ?? '');
   const [rubricDirty, setRubricDirty] = useState(false);
   const [conflictStale, setConflictStale] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,7 +204,7 @@ export function ProductRubricBuilder({
   const approvalLock = useRef(false);
   const draftRequest = useRef<AbortController | null>(null);
 
-  const hydrateJob = useCallback((result: JobResponse, previewCriteria?: RubricCriterionInput[]) => {
+  const hydrateJob = useCallback((result: JobResponse, previewCriteria?: (RubricCriterionInput | AiRubricCriterion)[]) => {
     setJob(result);
     const canUsePreview =
       Boolean(previewCriteria) &&
@@ -202,6 +226,11 @@ export function ProductRubricBuilder({
     );
   }, []);
 
+  const clearEditorDraft = useCallback(() => {
+    restoredEditorDraft.current = undefined;
+    if (user && jobId) rubricEditorDrafts.get(user)?.delete(jobId);
+  }, [user, jobId]);
+
   const reloadJob = useCallback(async () => {
     if (!jobId) return;
     setLoading(true);
@@ -209,14 +238,20 @@ export function ProductRubricBuilder({
     setConflictStale(false);
     setFieldErrors({});
     try {
+      if (previewBaseline !== undefined) {
+        clearEditorDraft();
+        navigate(`/jobs/${encodeURIComponent(jobId)}/rubric`, { replace: true });
+        return;
+      }
       const result = await jobsApi.get(jobId);
+      clearEditorDraft();
       hydrateJob(result);
     } catch (cause) {
       setError(messageFor(cause));
     } finally {
       setLoading(false);
     }
-  }, [jobId, hydrateJob]);
+  }, [jobId, hydrateJob, clearEditorDraft, previewBaseline, navigate]);
 
   useEffect(() => {
     let active = true;
@@ -233,6 +268,15 @@ export function ProductRubricBuilder({
       .then((result) => {
         if (!active) return;
         hydrateJob(result, aiCriteria);
+        const editorDraft = restoredEditorDraft.current;
+        if (result.status === 'Draft' && editorDraft?.questions) {
+          setQuestions(editorDraft.questions);
+        }
+        if (!aiCriteria && editorDraft?.rubricDirty &&
+            (result.status === 'Draft' || (result.status === 'Published' && result.draftRubric))) {
+          setCriteria(editorDraft.criteria);
+          setRubricDirty(true);
+        }
       })
       .catch((cause: unknown) => {
         if (active) setError(messageFor(cause));
@@ -290,6 +334,39 @@ export function ProductRubricBuilder({
   const approved = Boolean(isDraftJob && job?.rubric?.status === 'Approved');
   const rubricBusy =
     startingDraft || savingRubric || approving || discardingDraft || generatingDraft;
+  const savedDraft = isDraftJob ? job?.rubric : publishedDraft;
+  const canApproveRubric =
+    canEditCriteria &&
+    savedDraft?.status === 'Draft' &&
+    !rubricDirty &&
+    criteriaValid &&
+    totalValid &&
+    Boolean(csrfToken) &&
+    !rubricBusy &&
+    !savingQuestions;
+
+  const loadedJobId = job?.id;
+  useEffect(() => {
+    if (API_MODE !== 'real' || !loadedJobId || !canEditCriteria || !aiPanelOpen || originalEditorDraft) return;
+
+    const controller = new AbortController();
+    setLoadingAiContext(true);
+    setDraftError(null);
+    void jobsApi.getAiRubricContext(loadedJobId, controller.signal).then((context) => {
+      if (controller.signal.aborted) return;
+      setAiContextMeta(context);
+      setAiRequiredText(context.requiredQualifications);
+      setAiPreferredText(context.preferredQualifications);
+      setAiResponsibilitiesText(context.responsibilities);
+    }).catch((cause: unknown) => {
+      if (controller.signal.aborted) return;
+      setDraftError(messageFor(cause));
+      if (cause instanceof ApiError && cause.status === 401) void refreshSession();
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoadingAiContext(false);
+    });
+    return () => controller.abort();
+  }, [aiPanelOpen, canEditCriteria, loadedJobId, originalEditorDraft, refreshSession]);
 
   const startPublishedDraft = async () => {
     if (!job || !isPublishedJob || !csrfToken || rubricBusy) return;
@@ -310,29 +387,6 @@ export function ProductRubricBuilder({
       if (cause instanceof ApiError && cause.status === 401) void refreshSession();
     } finally {
       setStartingDraft(false);
-    }
-  };
-
-  const openAiContextPanel = async () => {
-    if (!job || !canEditCriteria || loadingAiContext || generatingDraft) return;
-    if (aiPanelOpen) {
-      setAiPanelOpen(false);
-      return;
-    }
-    setAiPanelOpen(true);
-    setLoadingAiContext(true);
-    setDraftError(null);
-    try {
-      const ctx = await jobsApi.getAiRubricContext(job.id);
-      setAiContextMeta(ctx);
-      setAiRequiredText(ctx.requiredQualifications);
-      setAiPreferredText(ctx.preferredQualifications);
-      setAiResponsibilitiesText(ctx.responsibilities);
-    } catch (cause) {
-      setDraftError(messageFor(cause));
-      if (cause instanceof ApiError && cause.status === 401) void refreshSession();
-    } finally {
-      setLoadingAiContext(false);
     }
   };
 
@@ -363,12 +417,36 @@ export function ProductRubricBuilder({
         responsibilities: aiResponsibilitiesText.trim() || null,
       });
       if (!controller.signal.aborted) {
+        const previous = restoredEditorDraft.current;
+        const baseline = previous?.rubricDirty
+          ? previous.baseline
+          : savedDraft ? { id: savedDraft.id, revision: savedDraft.revision } : null;
+        if (user && jobId) {
+          const questionsChanged = questions.length !== job.screeningQuestions.length ||
+            questions.some((question, index) => {
+              const saved = job.screeningQuestions[index];
+              return question.id !== saved.id || question.prompt !== saved.prompt || question.isRequired !== saved.isRequired;
+            });
+          const drafts = rubricEditorDrafts.get(user) ?? new Map<string, RubricEditorDraft>();
+          drafts.set(jobId, {
+            criteria,
+            rubricDirty,
+            baseline,
+            questions: questionsChanged ? questions : undefined,
+            aiContext: aiContextMeta,
+            requiredQualifications: aiRequiredText,
+            preferredQualifications: aiPreferredText,
+            responsibilities: aiResponsibilitiesText,
+          });
+          rubricEditorDrafts.set(user, drafts);
+        }
         navigate(`/jobs/${encodeURIComponent(job.id)}/rubric/ai/review`, {
           state: {
             jobId: job.id,
+            baseline,
             criteria: preview.criteria,
             manualReviewItems: preview.manualReviewItems ?? [],
-          },
+          } satisfies AiRubricPreview,
         });
       }
     } catch (cause) {
@@ -402,6 +480,15 @@ export function ProductRubricBuilder({
     setFieldErrors({});
     setConflictStale(false);
     if (!job || !canEditCriteria) return;
+
+    const editorDraft = restoredEditorDraft.current;
+    const baseline = editorDraft?.rubricDirty ? editorDraft.baseline : previewBaseline;
+    if (baseline !== undefined &&
+        (baseline?.id !== savedDraft?.id || baseline?.revision !== savedDraft?.revision)) {
+      setConflictStale(true);
+      setError('The saved rubric has changed. Copy any edits you want to keep before reloading the latest version.');
+      return;
+    }
 
     const nextErrors: Record<string, string> = {};
     if (criteria.length === 0) nextErrors.criteria = 'Add at least one criterion.';
@@ -454,6 +541,7 @@ export function ProductRubricBuilder({
             },
             csrfToken,
           );
+      clearEditorDraft();
       if (aiCriteria && API_MODE === 'real') {
         navigate(`/jobs/${encodeURIComponent(job.id)}/rubric`, { replace: true });
         return;
@@ -485,15 +573,12 @@ export function ProductRubricBuilder({
   const approveRubric = async () => {
     if (
       !job ||
-      !canEditCriteria ||
       !csrfToken ||
+      !canApproveRubric ||
       rubricSaveLock.current ||
       questionsSaveLock.current ||
       approvalLock.current ||
-      draftRequest.current ||
-      rubricDirty ||
-      !criteriaValid ||
-      !totalValid
+      draftRequest.current
     ) {
       return;
     }
@@ -547,6 +632,7 @@ export function ProductRubricBuilder({
         csrfToken,
         publishedDraft.revision,
       );
+      clearEditorDraft();
       setDiscardDialogOpen(false);
       hydrateJob(updated);
       setNotice(
@@ -693,7 +779,7 @@ export function ProductRubricBuilder({
             variant="outlined"
             aria-expanded={aiPanelOpen}
             disabled={rubricBusy || savingQuestions || loadingAiContext || !csrfToken}
-            onClick={() => void openAiContextPanel()}
+            onClick={() => setAiPanelOpen((open) => !open)}
           >
             {aiPanelOpen ? 'Hide AI scoring context' : 'Draft with AI assistant'}
           </Button>
@@ -815,7 +901,14 @@ export function ProductRubricBuilder({
       ) : null}
       {draftError ? (
         <div style={{ marginBottom: 16 }}>
-          <Callout variant="error" role="alert" title="Could not generate an AI draft">
+          <Callout
+            variant="error"
+            role="alert"
+            title="Could not generate an AI draft"
+            action={
+              <Button variant="outlined" size="small" href="#manual-rubric-criteria-heading">Create manually</Button>
+            }
+          >
             {draftError}
           </Callout>
         </div>
@@ -1033,13 +1126,7 @@ export function ProductRubricBuilder({
                         type="button"
                         variant="outlined"
                         onClick={() => setApproveDialogOpen(true)}
-                        disabled={
-                          rubricBusy ||
-                          rubricDirty ||
-                          !criteriaValid ||
-                          !totalValid ||
-                          !csrfToken
-                        }
+                        disabled={!canApproveRubric}
                       >
                         {approving ? 'Approving…' : `Approve & apply v${publishedDraft.versionNumber}`}
                       </Button>
@@ -1058,15 +1145,7 @@ export function ProductRubricBuilder({
                       type="button"
                       variant="outlined"
                       onClick={() => void approveRubric()}
-                      disabled={
-                        rubricBusy ||
-                        savingQuestions ||
-                        rubricDirty ||
-                        !criteriaValid ||
-                        !totalValid ||
-                        !job.rubric ||
-                        approved
-                      }
+                      disabled={!canApproveRubric}
                     >
                       {approving ? 'Approving…' : approved ? 'Approved' : 'Approve rubric'}
                     </Button>
