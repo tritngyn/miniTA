@@ -128,6 +128,187 @@ async function open(route) {
   await page.waitForSelector('html[data-app-ready="true"]');
 }
 
+async function checkRecruiterResend(realBaseUrl) {
+  const applicationId = 'APP-EMAIL-TEST';
+  const applicationPath = `/applicants/${applicationId}`;
+  const apiPath = `${realBaseUrl}/api/applications/${applicationId}`;
+  const deliveryPath = `${apiPath}/email-delivery`;
+  const sessionCookie = 'synthetic-email-session';
+  const csrfToken = 'synthetic-email-csrf';
+
+  async function withApplicant(role, run, { initialStatus = 'Failed', freezeClock = false } = {}) {
+    const applicantContext = await browser.newContext();
+    const delivery = { status: initialStatus, reads: [], writes: [], conflict: false, readGate: undefined, postGate: undefined };
+    try {
+      await applicantContext.addCookies([{ name: 'minita_session', value: sessionCookie, url: realBaseUrl, httpOnly: true }]);
+      const applicantPage = await applicantContext.newPage();
+      applicantPage.setDefaultTimeout(10000);
+      if (freezeClock) {
+        const time = new Date('2026-12-18T12:00:00Z');
+        await applicantPage.clock.install({ time });
+        await applicantPage.clock.pauseAt(new Date(time.getTime() + 60_000));
+      }
+      await applicantPage.route('**/api/auth/session', (route) => route.fulfill({ json: {
+        user: { id: 'email-test-user', name: 'Test Staff', email: 'staff@example.test', role }, csrfToken,
+      } }));
+      await applicantPage.route(apiPath, (route) => route.fulfill({ json: {
+        id: applicationId, referenceCode: applicationId, fullName: 'Email Test Applicant',
+        email: 'candidate@example.test', phone: '+1 202 555 0133', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer',
+        status: 'Shortlisted', submittedAt: '2026-12-01T10:00:00Z', matchState: 'Pending', matchScore: null,
+        jobStatus: 'Published', answers: [], cv: { filename: 'synthetic.pdf', sizeBytes: 100, url: `${apiPath}/cv` },
+        rubricId: 'test-rubric', calculatedAt: null, evidence: [],
+        permissions: { canViewCv: true, canReadNotes: false, canAddNote: false, canSubmitScorecard: false, canUpdateStatus: false, allowedTransitions: [] },
+      } }));
+      await applicantPage.route(`${apiPath}/status-history`, (route) => route.fulfill({ json: { items: [] } }));
+      await applicantPage.route(deliveryPath, async (route) => {
+        delivery.reads.push(route.request());
+        if (delivery.failNextRead) {
+          delivery.failNextRead = false;
+          return route.fulfill({ status: 503, json: { code: 'BUSY', message: 'Try again later.' } });
+        }
+        await delivery.readGate;
+        await route.fulfill({ json: { emailDeliveryStatus: delivery.status } });
+      });
+      await applicantPage.route(`${deliveryPath}/resend`, async (route) => {
+        delivery.writes.push(route.request());
+        await delivery.postGate;
+        if (delivery.conflict) {
+          await route.fulfill({ status: 409, json: { code: 'EMAIL_RESEND_NOT_ALLOWED', message: 'Only failed emails can be queued again.' } });
+          return;
+        }
+        delivery.status = 'Queued';
+        await route.fulfill({ status: 202, json: { emailDeliveryStatus: 'Queued' } });
+      });
+
+      await applicantPage.goto(`${realBaseUrl}${applicationPath}`);
+      await applicantPage.getByRole('heading', { name: 'Email Test Applicant' }).waitFor();
+      const section = applicantPage.getByRole('region', { name: 'Email delivery' });
+      const resend = applicantPage.getByRole('button', { name: 'Resend', exact: true });
+      await run({ applicantPage, delivery, section, resend });
+    } finally {
+      await applicantContext.close();
+    }
+  }
+
+  await check('recruiter resend: Failed → Queued → Sent after GET confirmation', () => withApplicant('Recruiter', async ({ applicantPage, delivery, section, resend }) => {
+    await section.getByText('Failed', { exact: true }).waitFor();
+    assert(await resend.isEnabled(), 'Resend should be enabled for Failed delivery');
+    const postGate = Promise.withResolvers();
+    delivery.postGate = postGate.promise;
+    const postStarted = applicantPage.waitForRequest(`${deliveryPath}/resend`);
+    const readsBeforeResend = delivery.reads.length;
+    try {
+      await resend.evaluate((button) => { button.click(); button.click(); });
+      const post = await postStarted;
+      const headers = await post.allHeaders();
+      assert(post.method() === 'POST' && post.postData() === null, 'Resend must use POST with no body');
+      assert(headers['x-csrf-token'] === csrfToken && headers.cookie?.includes(`minita_session=${sessionCookie}`), 'Resend must use the staff session and CSRF token');
+      assert(await resend.isDisabled(), 'Resend must be locked during the POST');
+    } finally {
+      postGate.resolve();
+    }
+    await section.getByText('Queued', { exact: true }).waitFor();
+    assert(await resend.isDisabled(), 'Queued deliveries cannot be resent');
+    assert(delivery.reads.length === readsBeforeResend, 'Queued must appear from the 202 before the next GET');
+    delivery.status = 'Sent';
+    await applicantPage.clock.runFor(5000);
+    await section.getByText('Sent', { exact: true }).waitFor();
+    const readsAfterResend = delivery.reads.slice(readsBeforeResend);
+    assert(readsAfterResend.length > 0 && readsAfterResend.every((request) => request.method() === 'GET'), 'Sent must be confirmed by a new GET after the POST');
+    assert(delivery.writes.length === 1 && await resend.isDisabled(), 'Rapid clicks must queue only one email');
+  }, { freezeClock: true }));
+
+  await check('recruiter resend: 409 EMAIL_RESEND_NOT_ALLOWED reloads the delivery status', () => withApplicant('Recruiter', async ({ applicantPage, delivery, section, resend }) => {
+    await section.getByText('Failed', { exact: true }).waitFor();
+    delivery.conflict = true;
+    delivery.status = 'Unknown';
+    const readGate = Promise.withResolvers();
+    delivery.readGate = readGate.promise;
+    try {
+      const reload = applicantPage.waitForRequest((request) => request.url() === deliveryPath && request.method() === 'GET');
+      await resend.click();
+      await reload;
+      assert(await resend.isDisabled(), 'Resend must stay locked while the conflict is reconciled');
+    } finally {
+      readGate.resolve();
+    }
+    await section.getByText('Unknown', { exact: true }).waitFor();
+    assert(await resend.isDisabled(), 'Resend must reflect the refreshed Unknown state');
+    assert(delivery.reads.length >= 2 && delivery.writes.length === 1, 'The conflict must cause a GET without a second POST');
+  }));
+
+  await check('recruiter resend: Unknown polls until GET reports Sent', () => withApplicant('Recruiter', async ({ applicantPage, delivery, section, resend }) => {
+    await section.getByText('Unknown', { exact: true }).waitFor();
+    assert(await resend.isDisabled(), 'Unknown deliveries cannot be resent');
+    const readsBeforePoll = delivery.reads.length;
+    delivery.status = 'Sent';
+    await applicantPage.clock.runFor(5000);
+    await section.getByText('Sent', { exact: true }).waitFor();
+    assert(delivery.reads.length === readsBeforePoll + 1, 'Polling must confirm Sent with a new GET');
+    assert(await resend.isDisabled(), 'Sent deliveries cannot be resent');
+    await applicantPage.clock.runFor(30_000);
+    assert(delivery.reads.length === readsBeforePoll + 1 && delivery.writes.length === 0, 'Polling must stop at Sent without a POST');
+  }, { initialStatus: 'Unknown', freezeClock: true }));
+
+  await check('recruiter resend: persistent Unknown stops polling 30 seconds after first observation', () => withApplicant('Recruiter', async ({ applicantPage, delivery, section, resend }) => {
+    const unknown = section.getByText('Unknown', { exact: true });
+    const guidance = section.getByText('ask them to use tracking recovery', { exact: false });
+    const refresh = section.getByRole('button', { name: 'Refresh status' });
+    const refreshEnabled = refresh.and(applicantPage.locator(':enabled'));
+    await unknown.waitFor();
+    const initialReads = delivery.reads.length;
+
+    // A failed poll must not extend the original deadline.
+    delivery.failNextRead = true;
+    for (let poll = 0; poll < 5; poll += 1) {
+      const response = applicantPage.waitForResponse((reply) => reply.url() === deliveryPath && reply.request().method() === 'GET');
+      await applicantPage.clock.runFor(5000);
+      await response;
+      await refreshEnabled.waitFor();
+      if (poll === 0) {
+        await section.getByRole('alert').waitFor();
+        assert(await unknown.isVisible(), 'A failed GET must preserve Unknown');
+      }
+    }
+    const readsBeforeDeadline = delivery.reads.length;
+    assert(readsBeforeDeadline === initialReads + 5, 'Unknown should be checked every five seconds before the deadline');
+    await applicantPage.clock.runFor(4999);
+    assert(!await guidance.isVisible(), 'Recovery guidance should wait until the 30-second deadline');
+    await applicantPage.clock.runFor(1);
+    await guidance.waitFor();
+    assert(await unknown.isVisible() && await refresh.isEnabled() && await resend.isDisabled(), 'Expired Unknown must keep Refresh status available and Resend disabled');
+
+    await applicantPage.clock.runFor(30_000);
+    assert(delivery.reads.length === readsBeforeDeadline, 'Automatic GETs must stop at the original deadline');
+    const manualResponse = applicantPage.waitForResponse((reply) => reply.url() === deliveryPath && reply.request().method() === 'GET');
+    await refresh.dispatchEvent('click');
+    await manualResponse;
+    await refreshEnabled.waitFor();
+    await applicantPage.clock.runFor(5000);
+    assert(delivery.reads.length === readsBeforeDeadline + 1 && delivery.writes.length === 0, 'Refresh status must allow one GET without restarting polling or sending a POST');
+    assert(await guidance.isVisible() && await resend.isDisabled(), 'A manual Unknown response must keep recovery guidance and Resend disabled');
+  }, { initialStatus: 'Unknown', freezeClock: true }));
+
+  await check('recruiter resend: Queued survives a failed GET and resumes polling', () => withApplicant('Recruiter', async ({ applicantPage, delivery, section, resend }) => {
+    const queued = section.getByText('Queued', { exact: true });
+    await queued.waitFor();
+    delivery.failNextRead = true;
+    await applicantPage.clock.runFor(5000);
+    await section.getByRole('alert').waitFor();
+    assert(await queued.isVisible() && await resend.isDisabled(), 'Keep Queued during a transient error');
+    delivery.status = 'Sent';
+    await applicantPage.clock.runFor(5000);
+    await section.getByText('Sent', { exact: true }).waitFor();
+    assert(delivery.writes.length === 0 && await section.getByRole('alert').count() === 0, 'Recovery must only retry GET');
+  }, { initialStatus: 'Queued', freezeClock: true }));
+
+  await check('recruiter resend: Hiring Manager sees no delivery status or Resend button', () => withApplicant('HiringManager', async ({ applicantPage, delivery, section, resend }) => {
+    await applicantPage.getByText('No status changes yet.').waitFor();
+    assert(await section.count() === 0 && await resend.count() === 0, 'Hiring Manager must not see delivery status or Resend');
+    assert(delivery.reads.length === 0 && delivery.writes.length === 0, 'Hiring Manager must not call the delivery API');
+  }));
+}
+
 async function checkRealModeRoutes() {
   const realBaseUrl = 'http://127.0.0.1:4176';
   const trackingPath = `${realBaseUrl}/candidate/tracking`;
@@ -140,6 +321,7 @@ async function checkRealModeRoutes() {
   const realContext = await browser.newContext();
   try {
     await waitForServer(realBaseUrl);
+    await checkRecruiterResend(realBaseUrl);
     const trackingPage = await realContext.newPage();
     const requests = [];
     let reply;
@@ -1989,6 +2171,8 @@ try {
       } else if (/^\/api\/applications\/(APP-REAL-1|APP-CV-DENIED|APP-CV-MISSING|APP-HM-1)\/status-history$/.test(url.pathname)) {
         captured.history.push(url.pathname);
         await route.fulfill({ json: { items: url.pathname === `${appApiPath}/status-history` ? statusHistory : [] } });
+      } else if (/^\/api\/applications\/(APP-REAL-1|APP-CV-DENIED|APP-CV-MISSING)\/email-delivery$/.test(url.pathname)) {
+        await route.fulfill({ json: { emailDeliveryStatus: 'Sent' } });
       } else if (url.pathname === '/api/applications/APP-CV-DENIED') {
         captured.detail.push({ url: url.href, headers });
         await route.fulfill({ json: { id: 'APP-CV-DENIED', referenceCode: 'APP-CV-DENIED', fullName: 'Jordan Protected', email: 'jordan@example.test', phone: '+1 202 555 0141', jobId: 'JOB-FE', jobTitle: 'Frontend Engineer', status: 'Shortlisted', submittedAt: '2026-12-01T11:00:00Z', matchState: 'Pending', matchScore: null, jobStatus: 'Published', answers: [], cv: { filename: 'restricted.pdf', sizeBytes: 100, url: '/api/applications/APP-CV-DENIED/cv' }, rubricId: 'rubric-synthetic', calculatedAt: null, evidence: [], permissions: { canViewCv: true, canReadNotes: true, canAddNote: true, canSubmitScorecard: true, canUpdateStatus: true, allowedTransitions: ['Hired', 'Rejected'] } } });
