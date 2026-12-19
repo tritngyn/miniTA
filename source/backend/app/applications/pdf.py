@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterator
 from io import BytesIO
 
@@ -16,7 +17,9 @@ def selectable_pages(content: bytes) -> Iterator[str]:
     if reader.is_encrypted:
         raise ValueError("Encrypted PDF.")
     for page in reader.pages:
-        yield page.extract_text()
+        text = page.extract_text()
+        # Rejoin words split by PDF line wrapping before matching.
+        yield re.sub(r"(?<=\w)[-\u00ad]\s*\n\s*(?=\w)", "", text).replace("\u200b", "")
 
 
 def validate_cv(content: bytes) -> None:

@@ -6,18 +6,31 @@ from uuid import uuid4
 from app.applications.models import CriterionMatch
 from app.jobs.models import RubricCriterion
 
-PASSAGE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z])|\n[ \t]*\n")
-CLAUSE_BREAK = re.compile(r"[,;]|\b(?:but|however|whereas|except)\b")
-NEGATED_BEFORE = re.compile(
-    r"\b(?:no(?:\s+experience)?|without|never|not|lack(?:s|ed|ing)?)\b"
+SKILL_GROUPS = (
+    ("postgresql", "postgres", "postgre sql"),
+    ("fastapi", "fast api"), ("react", "reactjs", "react.js", "react js"),
+    ("node.js", "nodejs", "node js"), ("vue.js", "vuejs", "vue js"),
+    ("next.js", "nextjs", "next js"), ("javascript", "java script"),
+    ("typescript", "type script"), ("kubernetes", "k8s"),
+    ("amazon web services", "aws"), ("google cloud platform", "gcp"),
+    ("c#", "c sharp"), ("ci/cd", "ci cd"),
 )
-NEGATED_AFTER = re.compile(r"^\s+(?:(?:was|were|is|are|have|has|had)\s+)?(?:not|never)\b")
-DURATION = r"(?P<amount>\d+(?:\.\d+)?)\+?\s*(?P<unit>years?|yrs?|months?|mos?)\b"
-LABEL_DURATION = re.compile(r"[\s:()\-–]*\d+(?:\.\d+)?\+?\s*(?:years?|yrs?|months?|mos?)\b.*$")
+ALIASES = {name: group for group in SKILL_GROUPS for name in group}
+
+PASSAGE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[^\W\d_])|\n[ \t]*\n")
+CLAUSE_BREAK = re.compile(r"(?<!\d),|,(?!\d)|;|\b(?:but|however|whereas|except|nhưng|tuy nhiên)\b")
+NEGATED_BEFORE = re.compile(
+    r"\b(?:no(?:\s+(?:experience|kinh nghiệm))?|chưa|không|thiếu|without|never|not|lack(?:s|ed|ing)?)\b"
+)
+NEGATED_AFTER = re.compile(r"^\s+(?:(?:was|were|is|are|have|has|had)\s+)?(?:not|never|chưa|không)\b")
+UNITS = r"years?|yrs?|months?|mos?|năm|tháng"
+DURATION = rf"(?P<amount>\d+(?:[.,]\d+)?)\+?\s*(?P<unit>{UNITS})\b"
+LABEL_DURATION = re.compile(r"[\s:()\-–]*\d+(?:\.\d+)?\+?\s*(?:years?|yrs?|months?|mos?|năm|tháng)\b.*$")
 
 
 def _normalize(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+    value = unicodedata.normalize("NFKC", text).casefold().replace("\u00ad", "")
+    return " ".join(re.sub(r"[-‐‑–—]", " ", value).split())
 
 
 def _criterion_pattern(criterion: RubricCriterion) -> re.Pattern[str]:
@@ -25,9 +38,12 @@ def _criterion_pattern(criterion: RubricCriterion) -> re.Pattern[str]:
     if criterion.criterion_type == "experience":
         label = LABEL_DURATION.sub("", label).strip()
         label = re.sub(r"^(?:work )?experience (?:with|in) ", "", label)
-        label = label.removesuffix(" experience").strip()
+        label = re.sub(r"^kinh nghiệm (?:với |sử dụng )?", "", label)
+        label = label.removesuffix(" experience").removesuffix(" kinh nghiệm").strip()
     names = {label, *(_normalize(alias) for alias in criterion.aliases or [])}
     names.discard("")
+    for name in tuple(names):
+        names.update(ALIASES.get(name, ()))
     if not names:
         return re.compile(r"(?!)")
 
@@ -37,8 +53,11 @@ def _criterion_pattern(criterion: RubricCriterion) -> re.Pattern[str]:
     if criterion.criterion_type != "experience":
         return re.compile(skill)
 
-    after_skill = r"(?:\s+experience)?(?:\s*[:–-]\s*|\s+(?:for\s+)?)"
-    before_skill = r"(?:\s+of)?(?:\s+(?:professional\s+)?experience)?\s+(?:(?:with|in|using)\s+)?"
+    after_skill = r"(?:\s+(?:experience|kinh nghiệm))?(?:\s*[:–-]\s*|\s+(?:for\s+)?)"
+    before_skill = (
+        r"(?:\s+of)?(?:\s+(?:professional\s+)?experience|\s+kinh nghiệm)?\s+"
+        r"(?:(?:with|in|using|với|sử dụng|làm việc với)\s+)?"
+    )
     return re.compile(
         rf"{skill}{after_skill}{DURATION}|"
         rf"{DURATION.replace('amount', 'leading_amount').replace('unit', 'leading_unit')}"
@@ -52,9 +71,9 @@ def _is_evidence(clause: str, match: re.Match[str], criterion: RubricCriterion) 
     if criterion.criterion_type != "experience":
         return True
     groups = match.groupdict()
-    amount = Decimal(groups["amount"] or groups["leading_amount"])
+    amount = Decimal((groups["amount"] or groups["leading_amount"]).replace(",", "."))
     unit = groups["unit"] or groups["leading_unit"]
-    months = amount * 12 if unit.startswith("y") else amount
+    months = amount * 12 if unit.startswith(("y", "năm")) else amount
     return criterion.min_months is not None and months >= criterion.min_months
 
 
