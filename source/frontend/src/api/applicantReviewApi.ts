@@ -82,6 +82,15 @@ async function responseError(response: Response): Promise<ApiError> {
 }
 
 export const applicantReviewApi = {
+  async updateMatching(applicationId: string, csrfToken: string, decision?: {
+    criterionId: string; resultId: string; accepted: boolean;
+  }) {
+    const action = decision ? 'decision' : 'rerun';
+    return apiRequest(`/applications/${encodeURIComponent(applicationId)}/matching/${action}`, {
+      method: 'POST', csrfToken, body: decision,
+    });
+  },
+
   async list(query: ApplicationListQuery = {}, options: ApplicantApiOptions = {}): Promise<ApplicantListResponse> {
     if (API_MODE === 'mock') {
       return (await getMockApplicantsApi()).list(query, options.mockUser ?? null);

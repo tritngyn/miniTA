@@ -1,5 +1,6 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import Button from '@mui/material/Button';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import BadgeOutlinedIcon from '@mui/icons-material/BadgeOutlined';
@@ -30,6 +31,8 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
   const auth = useAuth();
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const narrow = useMediaQuery('(max-width: 760px)');
+  const compact = narrow && pathname.startsWith('/applicants/');
   const productRoute = pathname !== '/' && pathname !== '/gallery' && !pathname.startsWith('/screens/');
   const recruiter = auth.user?.role === 'Recruiter';
   const items = productRoute
@@ -53,20 +56,20 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
   };
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', background: tokens.canvas }}>
+    <div style={{ display: 'flex', flexDirection: compact ? 'column' : 'row', minHeight: '100vh', background: tokens.canvas }}>
       <aside
         style={{
-          width: 236,
-          flex: '0 0 236px',
+          width: compact ? '100%' : 236,
+          flex: compact ? 'none' : '0 0 236px',
           background: tokens.navy,
           borderRight: `1px solid ${tokens.navySoft}`,
           display: 'flex',
           flexDirection: 'column',
-          minHeight: '100vh',
+          minHeight: compact ? 0 : '100vh',
           alignSelf: 'stretch',
         }}
       >
-        <div style={{ padding: '22px 20px 18px' }}>
+        <div style={{ padding: compact ? '10px 16px' : '22px 20px 18px' }}>
           <Link
             to="/"
             aria-label="miniTA home"
@@ -86,7 +89,7 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
         </div>
 
         {(!hiringManagerName || (productRoute && !recruiter)) && <nav aria-label="Main" style={{ padding: '0 12px', flex: 1 }}>
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 2 }}>
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: compact ? '1fr 1fr' : undefined, gap: 2 }}>
             {items.map((item) => {
               const Icon = item.icon;
               return (
@@ -122,13 +125,15 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         <header
           style={{
-            height: 60,
-            flex: '0 0 60px',
+            height: compact ? 'auto' : 60,
+            flex: compact ? 'none' : '0 0 60px',
+            flexWrap: compact ? 'wrap' : 'nowrap',
+            overflowWrap: 'anywhere',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 16,
-            padding: '0 32px',
+            padding: compact ? '12px 16px' : '0 32px',
             background: tokens.surface,
             borderBottom: `1px solid ${tokens.border}`,
           }}
@@ -148,7 +153,7 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
           </div>
         </header>
 
-        <main style={{ flex: 1, padding: '32px 40px 48px' }}>
+        <main style={{ flex: 1, padding: compact ? '20px 16px' : '32px 40px 48px', overflowWrap: 'anywhere' }}>
           {signOutError ? <div style={{ marginBottom: 20 }}><Callout variant="error" role="alert" title="Sign out failed">{signOutError}</Callout></div> : null}
           <div style={{ maxWidth: 1160 }}>{children}</div>
         </main>
