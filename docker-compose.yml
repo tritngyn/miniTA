@@ -60,6 +60,10 @@ services:
       dockerfile: Dockerfile
     command: ["python", "-m", "app.applications.matching_worker", "--watch"]
     environment:
+      AI_MATCHING_ENABLED: ${AI_MATCHING_ENABLED:-false}
+      AI_RUBRIC_URL: ${AI_RUBRIC_URL:-}
+      AI_RUBRIC_MODEL: ${AI_RUBRIC_MODEL:-}
+      AI_RUBRIC_API_KEY: ${AI_RUBRIC_API_KEY:-}
       CV_STORAGE_DIR: /var/lib/minita/cvs
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-minita}:${POSTGRES_PASSWORD:-minita}@db:5432/${POSTGRES_DB:-minita}
     volumes:

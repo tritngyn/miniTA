@@ -181,6 +181,20 @@ class ApplicantPermissionsOut(BaseModel):
     )
 
 
+class MatchingDecisionIn(BaseModel):
+    result_id: str = Field(alias="resultId")
+    criterion_id: str = Field(alias="criterionId")
+    accepted: StrictBool
+
+
+class MatchingReviewOut(BaseModel):
+    resultId: str | None
+    queued: bool
+    state: Literal["Ready", "Unavailable", "Keyword"]
+    suggestions: dict[str, dict[str, str]]
+    history: list[dict]
+
+
 class ApplicantDetailOut(ApplicantSummaryOut):
     """Detailed application response for authorized staff."""
 
@@ -197,6 +211,7 @@ class ApplicantDetailOut(ApplicantSummaryOut):
         serialization_alias="calculatedAt"
     )
     evidence: list[CriterionEvidenceOut]
+    matching_review: MatchingReviewOut | None = Field(default=None, serialization_alias="matchingReview")
     permissions: ApplicantPermissionsOut
 
     @model_validator(mode="after")

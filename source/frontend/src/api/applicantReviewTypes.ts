@@ -73,6 +73,13 @@ export interface ApplicantDetail extends ApplicantSummary {
   rubricId: string;
   calculatedAt: string | null;
   evidence: MatchingEvidence[];
+  matchingReview?: {
+    resultId: string | null;
+    queued: boolean;
+    state: 'Keyword' | 'Ready' | 'Unavailable';
+    suggestions: Record<string, { quote: string; reason: string; decision?: 'Accepted' | 'Rejected' }>;
+    history: Array<{ criterionId: string; label: string; accepted: boolean; reviewer: string; at: string; quote: string; reason: string }>;
+  } | null;
   permissions: ApplicantPermissions;
 }
 

@@ -57,6 +57,8 @@ class ApplicationWorkItem(Base):
         String(64), ForeignKey("applications.id", ondelete="CASCADE"), primary_key=True
     )
     kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    matching_cache: Mapped[dict | None] = mapped_column(JSONB)
+    matching_reviews: Mapped[list[dict] | None] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(String(32), server_default="Queued")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -88,7 +90,7 @@ class MatchResult(Base):
     )
 
     criterion_matches: Mapped[list["CriterionMatch"]] = relationship(
-        order_by=lambda: (CriterionMatch.display_order, CriterionMatch.id),
+        order_by=lambda: (CriterionMatch.display_order, CriterionMatch.rubric_criterion_id),
         cascade="all, delete-orphan",
         passive_deletes=True,
     )

@@ -36,20 +36,76 @@ function errorTitle(error: unknown) {
   return 'Could not load this applicant';
 }
 
-function MatchingResult({ applicant }: { applicant: ApplicantDetailResponse }) {
+function MatchingResult({ applicant, refresh }: { applicant: ApplicantDetailResponse; refresh: () => void }) {
+  const { csrfToken } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const review = applicant.matchingReview;
+
+  useEffect(() => {
+    if (!review?.queued) return;
+    const timer = window.setInterval(refresh, 3000);
+    return () => window.clearInterval(timer);
+  }, [review?.queued, refresh]);
+
+  async function submit(criterionId?: string, accepted = false) {
+    if (!csrfToken || busy || !review || review.queued) return;
+    setBusy(true);
+    setError('');
+    try {
+      const decision = criterionId && review.resultId
+        ? { criterionId, accepted, resultId: review.resultId } : undefined;
+      await applicantReviewApi.updateMatching(applicant.id, csrfToken, decision);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to update matching.');
+    } finally {
+      refresh();
+      setBusy(false);
+    }
+  }
+
+  const controls = review && (
+    <Button size="small" sx={{ ml: 'auto' }} variant="outlined" disabled={busy || review.queued}
+      onClick={() => void submit()}>
+      {review.queued ? 'Matching queued…' : 'Run matching again'}
+    </Button>
+  );
+  const feedback = error && <p role="alert">{error}</p>;
+  const history = review && review.history.length > 0 && (
+    <details style={{ paddingBlock: 12, borderTop: `1px solid ${tokens.border}` }}>
+      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Review history ({review.history.length})</summary>
+      {[...review.history].reverse().map(entry => (
+        <div key={entry.at} style={{ marginTop: 12, overflowWrap: 'anywhere' }}>
+          <strong>{entry.label} · {entry.accepted ? 'Accepted' : 'Rejected'}</strong>
+          <div>{entry.reviewer} · {historyDateTime.format(new Date(entry.at))}</div>
+          <q>{entry.quote}</q>
+          <div>{entry.reason}</div>
+        </div>
+      ))}
+    </details>
+  );
   const rubricLabel = `Rubric v${applicant.rubricVersion ?? 1}`;
   if (applicant.matchState === 'Pending') {
     return (
-      <Callout variant="info" role="status" title="Matching is pending">
-        Matching score: N/A · {rubricLabel}
-      </Callout>
+      <>
+        <Callout variant="info" role="status" title="Matching is pending">
+          Matching score: N/A · {rubricLabel}
+        </Callout>
+        {controls}
+        {feedback}
+      </>
     );
   }
   if (applicant.matchState === 'Failed') {
     return (
-      <Callout variant="warning" role="status" title="Matching failed">
-        Matching score: N/A · {rubricLabel}
-      </Callout>
+      <>
+        <Callout variant="warning" role="status" title="Matching failed">
+          Matching score: N/A · {rubricLabel}
+        </Callout>
+        {controls}
+        {feedback}
+        {history}
+      </>
     );
   }
   return (
@@ -57,28 +113,60 @@ function MatchingResult({ applicant }: { applicant: ApplicantDetailResponse }) {
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
         <strong className="tabular" style={{ fontSize: 32 }}>{applicant.matchScore === null ? 'N/A' : `${applicant.matchScore}%`}</strong>
         <span style={{ color: tokens.textSecondary }}>Completed · {rubricLabel}</span>
+        {controls}
       </div>
+      {feedback}
+      {review?.state === 'Unavailable' && (
+        <Callout variant="warning" title="AI unavailable">Showing keyword matches only. Run matching again to retry.</Callout>
+      )}
       {applicant.evidence.length === 0 ? (
         <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>No criterion evidence was returned.</p>
       ) : (
         <ol aria-label="Criterion evidence" style={{ margin: '12px 0 0', padding: 0, listStyle: 'none' }} role="list">
-          {applicant.evidence.map((criterion) => (
-            <li key={criterion.criterionId} style={{ padding: '12px 0', borderTop: `1px solid ${tokens.border}`, overflowWrap: 'anywhere' }}>
-              <h3 style={{ margin: 0, fontSize: 14 }}>{criterion.criterionLabel}</h3>
-              <p style={{ margin: '4px 0 0', color: tokens.textSecondary, fontSize: 13 }}>
-                {CRITERION_TYPE_LABELS[criterion.criterionType]} · Weight {criterion.weightPercent}% · <strong>{criterion.outcome}</strong>
-              </p>
-              {criterion.evidenceNotFound || !criterion.evidenceExcerpt ? (
-                <p style={{ margin: '8px 0 0', color: tokens.textMuted }}>No evidence found.</p>
-              ) : (
-                <blockquote style={{ margin: '8px 0 0', paddingInlineStart: 12, borderInlineStart: `2px solid ${tokens.border}`, whiteSpace: 'pre-wrap' }}>
-                  {criterion.evidenceExcerpt}
-                </blockquote>
-              )}
-            </li>
-          ))}
+          {applicant.evidence.map((criterion) => {
+            const proposal = review?.suggestions[criterion.criterionId];
+            const pending = proposal && !proposal.decision;
+            const matched = criterion.outcome === 'Matched';
+            const label = proposal ? 'AI Evidence' : matched ? (review ? 'Keyword Match' : 'Matched') : 'Missing';
+            return (
+              <li key={criterion.criterionId} style={{ padding: '12px 0', borderTop: `1px solid ${tokens.border}`, overflowWrap: 'anywhere' }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0, fontSize: 15 }}>{criterion.criterionLabel}</h3>
+                  <Box component="span" sx={{ fontSize: 12, fontWeight: 600, borderRadius: 1, px: 1, py: 0.3,
+                    bgcolor: pending ? '#fff3cd' : matched ? '#dff5ec' : '#eef1f5',
+                    color: pending ? '#814600' : matched ? '#065946' : '#434d60' }}>
+                    {label}{proposal && ` · ${proposal.decision ?? 'Needs Review'}`}
+                  </Box>
+                </Box>
+                <p style={{ margin: '4px 0 0', color: tokens.textSecondary, fontSize: 13 }}>
+                  {CRITERION_TYPE_LABELS[criterion.criterionType]} · Weight {criterion.weightPercent}% · <strong>{pending ? 'Awaiting decision' : criterion.outcome}</strong>
+                </p>
+                {proposal ? (
+                  <Box sx={{ mt: 1, p: 1.5, borderRadius: 1.5, bgcolor: '#f5f7fc', color: '#263652' }}>
+                    <q>{proposal.quote}</q>
+                    <p style={{ fontSize: 13, margin: '8px 0 0' }}>{proposal.reason}</p>
+                    {pending && (
+                      <Box sx={{ display: 'flex', gap: 1, mt: 1.5, flexWrap: 'wrap' }}>
+                        <Button size="small" variant="contained" disabled={busy || review?.queued}
+                          onClick={() => void submit(criterion.criterionId, true)}>Accept (+{criterion.weightPercent}%)</Button>
+                        <Button size="small" variant="outlined" disabled={busy || review?.queued}
+                          onClick={() => void submit(criterion.criterionId, false)}>Reject</Button>
+                      </Box>
+                    )}
+                  </Box>
+                ) : criterion.evidenceNotFound || !criterion.evidenceExcerpt ? (
+                  <p style={{ margin: '8px 0 0', color: tokens.textMuted }}>No evidence found.</p>
+                ) : (
+                  <blockquote style={{ margin: '8px 0 0', paddingInlineStart: 12, borderInlineStart: `2px solid ${tokens.border}`, whiteSpace: 'pre-wrap' }}>
+                    {criterion.evidenceExcerpt}
+                  </blockquote>
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
+      {history}
       <p style={{ margin: '4px 0 0', color: tokens.textMuted, fontSize: 13 }}>Matching supports human review. The application status is decided separately.</p>
     </>
   );
@@ -387,7 +475,7 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
       ) : <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(0,1.4fr) minmax(280px,0.8fr)' }, gap: 2.5, alignItems: 'start' }}>
         <div style={{ display: 'grid', gap: 20 }}>
           <Section title="Matching result" id="product-applicant-matching">
-            <Surface><MatchingResult applicant={applicant} /></Surface>
+            <Surface><MatchingResult applicant={applicant} refresh={refreshApplicant} /></Surface>
           </Section>
 
           <Section title="Screening answers" id="product-applicant-answers">
