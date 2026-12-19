@@ -78,3 +78,55 @@ Giữ Mailpit trên loopback. Khi có SMTP thử đã xác minh, điền nhóm b
 Ghi SHA của build đã deploy. Trước khi nghiệm thu, chạy lại luồng Candidate
 đến lúc thấy official status mới, kiểm quyền tải CV và lưu bằng chứng backup
 cũng như restore PostgreSQL cùng private CV.
+
+## Chạy staging trên Azure với PostgreSQL Flexible Server
+
+Trên VM Azure, chạy từ thư mục gốc của repo và dùng đồng thời
+`compose.staging.yml` và `compose.staging.azure.yml`. Overlay dùng
+`MIGRATION_DATABASE_URL` cho service `migrate` (role `minita_migrator`) và
+`DATABASE_URL` cho `api`, `matching` và `tracking-email` (role `minita_app`).
+
+Điền cấu hình DB vào file riêng `~/minita-azure-db.env` trên VM. Thay
+`SERVER_NAME` bằng tên server trong FQDN Azure đã cấp và thay
+`URL_ENCODED_PASSWORD` bằng mật khẩu tương ứng đã percent-encode cho URI
+(ví dụ `@` thành `%40`, `%` thành `%25`).
+
+```dotenv
+POSTGRES_PASSWORD=unused-azure-placeholder
+DATABASE_URL=postgresql+psycopg://minita_app:URL_ENCODED_PASSWORD@SERVER_NAME.postgres.database.azure.com:5432/minita_staging?sslmode=verify-full&sslrootcert=/etc/ssl/certs/azure-postgresql-roots.pem
+MIGRATION_DATABASE_URL=postgresql+psycopg://minita_migrator:URL_ENCODED_PASSWORD@SERVER_NAME.postgres.database.azure.com:5432/minita_staging?sslmode=verify-full&sslrootcert=/etc/ssl/certs/azure-postgresql-roots.pem
+```
+
+Compose gốc cần `POSTGRES_PASSWORD` khi nội suy cấu hình local. Giá trị
+placeholder ở đây dùng cho bước đó. Hai URI mới là thông tin xác thực Azure.
+Giữ hostname, SMTP và cấu hình app trong `~/minita-staging-runtime.env`.
+Đặt quyền `600` cho cả hai file env trên VM và giữ chúng ngoài repo.
+
+`sslmode=verify-full` kiểm tra chuỗi chứng chỉ và hostname. Dùng FQDN Azure
+kể cả khi DNS nội bộ phân giải về IP riêng. Với URI mẫu ở trên, bundle root CA
+theo hướng dẫn Microsoft phải đọc được tại
+`/etc/ssl/certs/azure-postgresql-roots.pem` **bên trong** cả bốn container.
+Nếu bundle nằm riêng trên host, cấu hình bind mount chỉ đọc vào cùng đường dẫn
+container trong cả bốn service trước khi chạy. Nếu overlay đã dùng một đường
+dẫn CA khác, cập nhật `sslrootcert` trong cả hai URI để khớp.
+[Hướng dẫn TLS của Microsoft](https://learn.microsoft.com/en-us/azure/postgresql/security/security-tls)
+
+```bash
+staging() {
+  sudo docker compose \
+    --env-file "$HOME/minita-azure-db.env" \
+    --env-file "$HOME/minita-staging-runtime.env" \
+    -f compose.staging.yml \
+    -f compose.staging.azure.yml "$@"
+}
+
+staging config --quiet
+staging config --services
+```
+
+Kiểm tra danh sách service có `migrate`, `api`, `matching` và
+`tracking-email`, đồng thời service PostgreSQL local `db` đã được loại khỏi
+cấu hình Azure đang chạy. `config --quiet` chỉ kiểm cấu hình Compose. Để kiểm
+kết nối thực tế, đối chiếu `staging run --rm --no-deps migrate alembic current`
+với `staging run --rm --no-deps migrate alembic heads`, kiểm tra `/api/ready`
+qua HTTPS và chạy một hồ sơ mẫu để xác nhận cả matching và tracking email.
