@@ -10,8 +10,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.applications.matching import match_criteria
-from app.applications.models import Application, ApplicationWorkItem, CriterionMatch, MatchResult
+from app.applications.models import (
+    Application,
+    ApplicationWorkItem,
+    CriterionMatch,
+    MatchResult,
+)
 from app.applications.pdf import MAX_CV_BYTES, selectable_pages
+from app.applications.semantic_matching import apply_decisions, suggest_evidence
 from app.config import get_settings
 from app.db import SessionLocal
 from app.jobs.models import Rubric
@@ -96,7 +102,9 @@ def process_matching(
                 error = "CV_EXTRACTION_FAILED"
             else:
                 try:
-                    score, evidence = match_criteria(cv_text, rubric.criteria)
+                    _, evidence = match_criteria(cv_text, rubric.criteria)
+                    suggest_evidence(work, application, cv_text, rubric.criteria, evidence, get_settings())
+                    score = apply_decisions(work, evidence)
                 except Exception as exc:
                     logger.warning("Matching failed for %s (%s).", application.id, type(exc).__name__)
                     error = "CRITERION_MATCHING_FAILED"
