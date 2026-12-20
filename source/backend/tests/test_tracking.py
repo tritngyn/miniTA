@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import re
 from threading import Barrier, Event, Thread
 from uuid import uuid4
 
@@ -11,7 +12,7 @@ from app.auth.security import hash_token
 from app.config import Settings
 from app.db import SessionLocal
 from app.jobs.models import Job
-from app.tracking import router, worker
+from app.tracking import recovery, router, worker
 from app.tracking.models import (
     ApplicationTrackingRecoveryChallenge,
     ApplicationTrackingToken,
@@ -189,6 +190,74 @@ def test_commit_failure_after_smtp_preserves_token(client, monkeypatch, queued_a
 RECOVERY_REQUEST_URL = "/api/public/tracking/recovery/request"
 RECOVERY_VERIFY_URL = "/api/public/tracking/recovery/verify"
 TRACKING_VIEW_URL = "/api/public/tracking/view"
+RECOVERY_SEND_URL = "/api/public/tracking/recovery/send"
+
+
+def recovery_email_tokens(message):
+    return re.findall(r"#token=([\w-]+)", message.get_body(preferencelist=("plain",)).get_content())
+
+
+def test_expired_link_sends_only_its_application(client, monkeypatch, queued_application):
+    messages = []
+    monkeypatch.setattr(recovery, "send_email", lambda _, message: messages.append(message))
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as db:
+        db.add(worker.new_tracking_token(
+            queued_application, hash_token("expired-fixture"), now - timedelta(hours=73),
+        ))
+    response = client.post(RECOVERY_SEND_URL, json={"token": "expired-fixture"})
+    assert response.status_code == 202
+    assert response.headers["cache-control"] == "no-store"
+    assert messages[0]["To"] == f"tracking-{queued_application}@example.com"
+    token, = recovery_email_tokens(messages[0])
+    assert client.post(TRACKING_VIEW_URL, json={"token": token}).json()["referenceCode"] == queued_application
+    assert client.post(TRACKING_VIEW_URL, json={"token": "expired-fixture"}).status_code == 410
+    for payload in [
+        {"token": "expired-fixture"},
+        {"token": "unknown-fixture"},
+        {"token": token},
+        {"email": str(messages[0]["To"])},
+    ]:
+        reply = client.post(RECOVERY_SEND_URL, json=payload)
+        assert (reply.status_code, reply.json()) == (202, response.json())
+    assert len(messages) == 1
+
+
+def test_email_recovers_multiple_jobs_and_preserves_existing_links(client, monkeypatch, queued_application):
+    messages = []
+    monkeypatch.setattr(recovery, "send_email", lambda _, message: messages.append(message))
+    other_id = uuid4().hex
+    email = f"tracking-{queued_application}@example.com"
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as db:
+        db.add(Application(
+            id=other_id, reference_code=other_id, job_id="job_draft_01",
+            rubric_id="rubric_draft_01", full_name="Tracking Candidate",
+            email=email, email_normalized=email, phone="0901234567",
+            answers=[], consented_at=now, cv_key=f"{other_id}.pdf",
+            cv_filename="cv.pdf", cv_size=1, status="Rejected",
+        ))
+        db.add(worker.new_tracking_token(queued_application, hash_token("existing-fixture"), now))
+    try:
+        matched = client.post(RECOVERY_SEND_URL, json={"email": f" {email.upper()} "})
+        unmatched = client.post(RECOVERY_SEND_URL, json={"email": "unmatched@example.com"})
+        assert matched.status_code == unmatched.status_code == 202
+        assert matched.json() == unmatched.json()
+        message, = messages
+        assert message["To"] == email
+        tokens = recovery_email_tokens(message)
+        assert len(tokens) == 2
+        profiles = [client.post(TRACKING_VIEW_URL, json={"token": token}).json() for token in tokens]
+        assert {profile["referenceCode"]: profile["officialStatus"] for profile in profiles} == {
+            queued_application: "Applied", other_id: "Rejected",
+        }
+        html = message.get_body(preferencelist=("html",)).get_content()
+        assert html.count(">View application</a>") == 2
+        assert all(profile["job"]["title"] in html for profile in profiles)
+        assert client.post(TRACKING_VIEW_URL, json={"token": "existing-fixture"}).status_code == 200
+    finally:
+        with SessionLocal.begin() as db:
+            db.delete(db.get(Application, other_id))
 
 
 @pytest.fixture

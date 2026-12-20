@@ -96,6 +96,75 @@ def _cleanup_job(job_id: str) -> None:
         db.execute(delete(Job).where(Job.id == job_id))
 
 
+def test_draft_job_approval_is_tied_to_saved_revision(client: TestClient) -> None:
+    headers = login(client, RECRUITER)
+    created = client.post(
+        "/api/jobs", headers=headers,
+        json={"title": "Rubric approval check", "description": "Build Python tools."},
+    )
+    assert created.status_code == 201
+    job_id = created.json()["id"]
+    url = f"/api/jobs/{job_id}"
+
+    def save(name: str, revision: int) -> dict:
+        response = client.put(
+            f"{url}/rubric", headers=headers,
+            json={"expectedRevision": revision, "criteria": [
+                {"name": name, "criterionType": "required_skill", "weight": "100.00"}
+            ]},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["rubric"]
+
+    try:
+        previous = save("Python", created.json()["rubric"]["revision"])
+        current = save("PostgreSQL", previous["revision"])
+        assert_error(client.post(
+            f"{url}/rubric/approve", headers=headers,
+            json={"expectedRevision": previous["revision"], "expectedRubricId": previous["id"]},
+        ), 409, "RUBRIC_REVISION_CONFLICT")
+        assert_error(client.post(f"{url}/publish", headers=headers), 409, "JOB_NOT_READY_TO_PUBLISH")
+        approved = client.post(
+            f"{url}/rubric/approve", headers=headers,
+            json={"expectedRevision": current["revision"], "expectedRubricId": current["id"]},
+        )
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["rubric"]["criteria"][0]["name"] == "PostgreSQL"
+        assert client.get(url).json()["status"] == "Draft"
+        edited = save("TypeScript", approved.json()["rubric"]["revision"])
+        assert edited["status"] == "Draft"
+        assert_error(client.post(f"{url}/publish", headers=headers), 409, "JOB_NOT_READY_TO_PUBLISH")
+    finally:
+        _cleanup_job(job_id)
+
+
+def test_recreated_published_draft_rejects_operations_on_old_id(client: TestClient) -> None:
+    headers = login(client, RECRUITER)
+    job = _create_published_job(client, headers)
+    url = f"/api/jobs/{job['id']}/rubric/draft"
+    try:
+        first = client.post(url, headers=headers).json()["draftRubric"]
+        expected = {"expectedRubricId": first["id"], "expectedRevision": first["revision"]}
+        discarded = client.delete(url, headers=headers, params=expected)
+        assert discarded.status_code == 200, discarded.text
+        replacement = client.post(url, headers=headers).json()["draftRubric"]
+        assert replacement["id"] != first["id"]
+        assert replacement["revision"] == first["revision"]
+        assert_error(client.delete(url, headers=headers, params=expected), 409, "RUBRIC_REVISION_CONFLICT")
+        assert_error(client.put(
+            url, headers=headers,
+            json={**expected, "criteria": [
+                {"name": "Changed", "criterionType": "required_skill", "weight": "100.00"}
+            ]},
+        ), 409, "RUBRIC_REVISION_CONFLICT")
+        assert_error(client.post(f"{url}/approve", headers=headers, json=expected), 409, "RUBRIC_REVISION_CONFLICT")
+        state = client.get(f"/api/jobs/{job['id']}").json()
+        assert state["draftRubric"]["id"] == replacement["id"]
+        assert state["rubric"]["id"] == job["rubric"]["id"]
+    finally:
+        _cleanup_job(job["id"])
+
+
 def test_seeded_job_preserves_existing_rubric_and_criterion_ids(client: TestClient) -> None:
     login(client, RECRUITER)
     res = client.get("/api/jobs/job_published_01")

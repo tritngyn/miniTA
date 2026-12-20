@@ -335,10 +335,12 @@ export function ProductRubricBuilder({
   const rubricBusy =
     startingDraft || savingRubric || approving || discardingDraft || generatingDraft;
   const savedDraft = isDraftJob ? job?.rubric : publishedDraft;
+  const activeRubric = job?.rubric?.status === 'Approved' ? job.rubric : null;
   const canApproveRubric =
     canEditCriteria &&
     savedDraft?.status === 'Draft' &&
     !rubricDirty &&
+    !conflictStale &&
     criteriaValid &&
     totalValid &&
     Boolean(csrfToken) &&
@@ -474,7 +476,8 @@ export function ProductRubricBuilder({
 
   const saveRubric = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (rubricSaveLock.current || approvalLock.current || draftRequest.current) return;
+    if (!rubricDirty || conflictStale || rubricBusy || rubricSaveLock.current ||
+        questionsSaveLock.current || approvalLock.current || draftRequest.current) return;
     setError(null);
     setNotice(null);
     setFieldErrors({});
@@ -530,7 +533,7 @@ export function ProductRubricBuilder({
       const updated = editingPublishedDraft && publishedDraft
         ? await jobsApi.updateRubricDraft(
             job.id,
-            { expectedRevision: publishedDraft.revision, criteria: body },
+            { expectedRevision: publishedDraft.revision, expectedRubricId: publishedDraft.id, criteria: body },
             csrfToken,
           )
         : await jobsApi.updateRubric(
@@ -575,6 +578,7 @@ export function ProductRubricBuilder({
       !job ||
       !csrfToken ||
       !canApproveRubric ||
+      !savedDraft ||
       rubricSaveLock.current ||
       questionsSaveLock.current ||
       approvalLock.current ||
@@ -588,13 +592,14 @@ export function ProductRubricBuilder({
     setNotice(null);
     setConflictStale(false);
     try {
-      const updated = editingPublishedDraft && publishedDraft
+      const expected = { expectedRevision: savedDraft.revision, expectedRubricId: savedDraft.id };
+      const updated = editingPublishedDraft
         ? await jobsApi.approveRubricDraft(
             job.id,
-            { expectedRevision: publishedDraft.revision },
+            expected,
             csrfToken,
           )
-        : await jobsApi.approveRubric(job.id, csrfToken);
+        : await jobsApi.approveRubric(job.id, expected, csrfToken);
       setApproveDialogOpen(false);
       hydrateJob(updated);
       setNotice(
@@ -629,8 +634,8 @@ export function ProductRubricBuilder({
     try {
       const updated = await jobsApi.discardRubricDraft(
         job.id,
+        { expectedRevision: publishedDraft.revision, expectedRubricId: publishedDraft.id },
         csrfToken,
-        publishedDraft.revision,
       );
       clearEditorDraft();
       setDiscardDialogOpen(false);
@@ -756,21 +761,71 @@ export function ProductRubricBuilder({
         }
         actions={
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-            {isPublishedJob && !publishedDraft ? (
-              <Button
-                variant="contained"
-                disabled={rubricBusy || !csrfToken}
-                onClick={() => void startPublishedDraft()}
-              >
-                {startingDraft ? 'Creating draft…' : 'Edit rubric'}
-              </Button>
-            ) : null}
             <Button component={RouterLink} to={`/jobs/${encodeURIComponent(job.id)}`}>
               Back to job
             </Button>
           </Box>
         }
       />
+
+      <Section title="Rubric versions" id="rubric-versions">
+        <Surface>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'start' }}>
+            <Box sx={{ flex: '1 1 215px' }}>
+              <JobStatusBadge status={job.status} />
+              <p style={{ margin: '8px 0 4px', fontWeight: 600 }}>
+                {activeRubric ? `Approved v${activeRubric.versionNumber}` : 'No approved rubric'}
+              </p>
+              <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13 }}>
+                {isPublishedJob && activeRubric
+                  ? 'Active for new applications. Earlier applications keep their original version.'
+                  : isClosedJob
+                    ? 'Rubrics are read-only after job closure.'
+                    : activeRubric
+                      ? 'Ready for publishing. Saving new criteria will require approval again.'
+                      : 'Approval is required before you can publish this job.'}
+              </p>
+            </Box>
+            <Box sx={{ flex: '1 1 215px' }}>
+              <p role="status" style={{ margin: '0 0 4px', fontWeight: 600 }}>
+                {rubricDirty
+                  ? 'Unsaved changes'
+                  : savedDraft?.status === 'Draft'
+                    ? savedDraft.criteria.length > 0
+                      ? `Draft v${savedDraft.versionNumber} saved`
+                      : 'Empty draft'
+                    : 'No draft in progress'}
+              </p>
+              <p style={{ margin: '0 0 8px', color: tokens.textSecondary, fontSize: 13 }}>
+                {conflictStale
+                  ? 'Reload the latest rubric before making a decision.'
+                  : rubricDirty
+                  ? 'Save your criteria before approval.'
+                  : savedDraft?.status === 'Draft' && savedDraft.criteria.length > 0
+                    ? `Revision ${savedDraft.revision}. ${criteriaValid && totalValid ? 'Ready for approval.' : 'Review criteria and weights before approval.'}`
+                    : isPublishedJob
+                      ? 'Start a new draft to prepare changes for future applications.'
+                      : isDraftJob && !activeRubric
+                        ? 'Add criteria and save a draft to get started.'
+                        : null}
+              </p>
+              {isPublishedJob && !publishedDraft ? (
+                <Button variant="contained" size="small" disabled={rubricBusy || !csrfToken} onClick={() => void startPublishedDraft()}>
+                  {startingDraft ? 'Creating draft…' : 'Create rubric draft'}
+                </Button>
+              ) : null}
+              {publishedDraft ? (
+                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                  <Button href="#manual-rubric-criteria-heading" size="small">Continue editing</Button>
+                  <Button size="small" color="error" disabled={rubricBusy || conflictStale || !csrfToken} onClick={() => setDiscardDialogOpen(true)}>
+                    {discardingDraft ? 'Discarding…' : 'Discard draft'}
+                  </Button>
+                </Box>
+              ) : null}
+            </Box>
+          </Box>
+        </Surface>
+      </Section>
 
       {API_MODE === 'real' && canEditCriteria && !aiCriteria ? (
         <Box sx={{ mb: 2 }}>
@@ -867,20 +922,6 @@ export function ProductRubricBuilder({
         </Box>
       ) : null}
 
-      <div style={{ marginBottom: 20, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <JobStatusBadge status={job.status} />
-        <span style={{ color: tokens.textSecondary, fontSize: 14 }}>
-          {job.rubric
-            ? `Active: ${job.rubric.status} · v${job.rubric.versionNumber}`
-            : 'No rubric saved'}
-        </span>
-        {publishedDraft ? (
-          <span style={{ color: tokens.ink, fontSize: 14, fontWeight: 500 }}>
-            Editing draft v{publishedDraft.versionNumber} (rev {publishedDraft.revision})
-          </span>
-        ) : null}
-      </div>
-
       {error ? (
         <div style={{ marginBottom: 16 }}>
           <Callout
@@ -925,29 +966,6 @@ export function ProductRubricBuilder({
           Correct invalid weights and make the total exactly 100% before approval.
         </Alert>
       ) : null}
-      {isClosedJob ? (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Rubrics are read-only after job closure.
-        </Alert>
-      ) : null}
-      {isPublishedJob && !publishedDraft ? (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Rubric v{job.rubric?.versionNumber ?? 1} is currently active. Click <strong>Edit rubric</strong>{' '}
-          to create a draft version for future applications while keeping this job Published.
-        </Alert>
-      ) : null}
-      {editingPublishedDraft && publishedDraft ? (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Editing draft v{publishedDraft.versionNumber}. Active rubric v{job.rubric?.versionNumber ?? 1}{' '}
-          continues to apply to incoming applications until you approve and apply this draft.
-        </Alert>
-      ) : null}
-      {approved && isDraftJob ? (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          This rubric is approved. Saving edits will return it to Draft and require explicit re-approval.
-        </Alert>
-      ) : null}
-
       {isPublishedJob && job.rubric ? <ActiveRubricSummary rubric={job.rubric} /> : null}
 
       {canEditCriteria || isClosedJob || !isPublishedJob ? (
@@ -1042,6 +1060,7 @@ export function ProductRubricBuilder({
                         onClick={() => {
                           setCriteria((current) => current.filter((_, itemIndex) => itemIndex !== index));
                           setRubricDirty(true);
+                          setNotice(null);
                         }}
                       >
                         <DeleteOutlineIcon />
@@ -1113,11 +1132,12 @@ export function ProductRubricBuilder({
                     onClick={() => {
                       setCriteria((current) => [...current, newCriterion()]);
                       setRubricDirty(true);
+                      setNotice(null);
                     }}
                   >
                     Add criterion
                   </Button>
-                  <Button type="submit" variant="contained" disabled={rubricBusy || !criteriaValid}>
+                  <Button type="submit" variant="contained" disabled={rubricBusy || savingQuestions || !criteriaValid || !rubricDirty || conflictStale}>
                     {savingRubric ? 'Saving…' : 'Save rubric draft'}
                   </Button>
                   {editingPublishedDraft && publishedDraft ? (
@@ -1129,15 +1149,6 @@ export function ProductRubricBuilder({
                         disabled={!canApproveRubric}
                       >
                         {approving ? 'Approving…' : `Approve & apply v${publishedDraft.versionNumber}`}
-                      </Button>
-                      <Button
-                        type="button"
-                        color="error"
-                        variant="text"
-                        disabled={rubricBusy || !csrfToken}
-                        onClick={() => setDiscardDialogOpen(true)}
-                      >
-                        {discardingDraft ? 'Discarding…' : 'Discard draft'}
                       </Button>
                     </>
                   ) : (

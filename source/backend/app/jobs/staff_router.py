@@ -626,6 +626,7 @@ def update_rubric(
 )
 def approve_rubric(
     job_id: str,
+    payload: RubricDraftApproveIn | None = Body(default=None),
     auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
@@ -634,7 +635,19 @@ def approve_rubric(
     _require_draft_job(job)
 
     rubric = job.draft_rubric or job.active_rubric or job.rubric
+    if payload is not None and (
+        rubric is None
+        or rubric.revision != payload.expected_revision
+        or (payload.expected_rubric_id is not None and rubric.id != payload.expected_rubric_id)
+    ):
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RUBRIC_REVISION_CONFLICT",
+            message="This rubric changed after you opened it. Reload the latest version before approving.",
+        )
     _validate_rubric_for_approval(rubric)
+    if rubric.status == "Approved":
+        return _serialize_job(db, job)
 
     rubric.status = "Approved"
     rubric.approved_by_id = auth.user.id
@@ -717,7 +730,11 @@ def update_published_rubric_draft(
     _require_published_job_for_rubric_draft(job)
 
     draft = job.draft_rubric
-    if draft is None or draft.revision != payload.expected_revision:
+    if (
+        draft is None
+        or draft.revision != payload.expected_revision
+        or (payload.expected_rubric_id is not None and draft.id != payload.expected_rubric_id)
+    ):
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,
             code="RUBRIC_REVISION_CONFLICT",
@@ -767,6 +784,7 @@ def update_published_rubric_draft(
 def discard_published_rubric_draft(
     job_id: str,
     expected_revision: int | None = Query(default=None, ge=1, alias="expectedRevision"),
+    expected_rubric_id: str | None = Query(default=None, min_length=1, max_length=64, alias="expectedRubricId"),
     auth: AuthContext = Depends(require_recruiter),
     db: Session = Depends(get_db),
 ) -> JobDetailOut:
@@ -776,7 +794,7 @@ def discard_published_rubric_draft(
 
     draft = job.draft_rubric
     if draft is None:
-        if expected_revision is not None:
+        if expected_revision is not None or expected_rubric_id is not None:
             raise AppError(
                 status_code=status.HTTP_409_CONFLICT,
                 code="RUBRIC_REVISION_CONFLICT",
@@ -788,7 +806,10 @@ def discard_published_rubric_draft(
             message="No edit draft exists for this job.",
         )
 
-    if expected_revision is not None and draft.revision != expected_revision:
+    if (
+        (expected_revision is not None and draft.revision != expected_revision)
+        or (expected_rubric_id is not None and draft.id != expected_rubric_id)
+    ):
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,
             code="RUBRIC_REVISION_CONFLICT",
@@ -819,7 +840,11 @@ def approve_published_rubric_draft(
     _require_published_job_for_rubric_draft(job)
 
     draft = job.draft_rubric
-    if draft is None or draft.revision != payload.expected_revision:
+    if (
+        draft is None
+        or draft.revision != payload.expected_revision
+        or (payload.expected_rubric_id is not None and draft.id != payload.expected_rubric_id)
+    ):
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,
             code="RUBRIC_REVISION_CONFLICT",
@@ -871,6 +896,8 @@ def publish_job(
         or not job.description.strip()
         or rubric is None
         or rubric.status != "Approved"
+        or not rubric.criteria
+        or any(Decimal(criterion.weight) <= 0 for criterion in rubric.criteria)
         or total_weight != EXPECTED_RUBRIC_TOTAL
     ):
         raise AppError(

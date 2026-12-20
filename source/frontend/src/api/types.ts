@@ -171,11 +171,13 @@ export interface RubricUpdateRequest {
 
 export interface RubricDraftUpdateRequest {
   expectedRevision: number;
+  expectedRubricId?: string;
   criteria: RubricCriterionInput[];
 }
 
 export interface RubricDraftApproveRequest {
   expectedRevision: number;
+  expectedRubricId?: string;
 }
 
 export interface JobCreateRequest {

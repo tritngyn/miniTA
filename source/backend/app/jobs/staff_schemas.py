@@ -96,15 +96,17 @@ class RubricDraftUpdateIn(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     expected_revision: int = Field(ge=1, alias="expectedRevision")
+    expected_rubric_id: str | None = Field(default=None, min_length=1, max_length=64, alias="expectedRubricId")
     criteria: list[RubricCriterionIn] = Field(min_length=1)
 
 
 class RubricDraftApproveIn(BaseModel):
-    """Payload for approving and applying a Published job's draft rubric."""
+    """Identify the saved rubric a recruiter is approving."""
 
     model_config = ConfigDict(populate_by_name=True)
 
     expected_revision: int = Field(ge=1, alias="expectedRevision")
+    expected_rubric_id: str | None = Field(default=None, min_length=1, max_length=64, alias="expectedRubricId")
 
 
 class AiRubricCriterion(RubricCriterionIn):

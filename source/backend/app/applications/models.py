@@ -35,7 +35,7 @@ class Application(Base):
     rubric_id: Mapped[str] = mapped_column(String(64), ForeignKey("rubrics.id"))
     full_name: Mapped[str] = mapped_column(String(255))
     email: Mapped[str] = mapped_column(String(255))
-    email_normalized: Mapped[str] = mapped_column(String(255))
+    email_normalized: Mapped[str] = mapped_column(String(255), index=True)
     phone: Mapped[str] = mapped_column(String(64))
     answers: Mapped[list[dict[str, str]]] = mapped_column(JSONB)
     job_snapshot: Mapped[dict[str, str] | None] = mapped_column(JSONB, nullable=True)
