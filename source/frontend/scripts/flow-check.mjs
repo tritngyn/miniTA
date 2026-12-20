@@ -325,6 +325,13 @@ async function checkRealModeRoutes() {
     const trackingPage = await realContext.newPage();
     const requests = [];
     let reply;
+    const trackingFixture = (referenceCode, officialStatus) => ({
+      referenceCode, officialStatus, fullName: 'Candidate Fixture', email: 'candidate@example.test',
+      phone: '0900000000', submittedAt: '2026-12-01T00:00:00Z', linkExpiresAt: '2026-12-04T00:00:00Z',
+      job: { title: 'Platform Engineer', department: 'Engineering', location: 'Remote',
+        employmentType: 'Full-time', description: 'Build developer tools.', status: 'Published' },
+      cv: { filename: 'cv.pdf', sizeBytes: 100 }, answers: [],
+    });
     await trackingPage.route('**/api/auth/session', (route) => route.fulfill({
       status: 401, json: { code: 'UNAUTHORIZED', message: 'No staff session.' },
     }));
@@ -342,16 +349,16 @@ async function checkRealModeRoutes() {
       });
       reply = async (route) => {
         await pendingResponse;
-        await route.fulfill({ json: { referenceCode: 'APP-TRACKING-TEST', officialStatus: 'Shortlisted' } });
+        await route.fulfill({ json: trackingFixture('APP-TRACKING-TEST', 'Shortlisted') });
       };
       try {
         await trackingPage.goto(`${trackingPath}#token=${encodeURIComponent(token)}`, { waitUntil: 'domcontentloaded' });
-        await trackingPage.getByRole('status').filter({ hasText: 'Loading application status' }).waitFor();
+        await trackingPage.getByRole('status').filter({ hasText: 'Loading application profile' }).waitFor();
       } finally {
         releaseResponse();
       }
-      await trackingPage.getByRole('heading', { name: 'APP-TRACKING-TEST' }).waitFor();
-      await trackingPage.getByText('Shortlisted', { exact: true }).waitFor();
+      await trackingPage.getByText('APP-TRACKING-TEST', { exact: true }).first().waitFor();
+      await trackingPage.getByText('Shortlisted', { exact: true }).first().waitFor();
       assert(requests.length > 0 && requests.every((request) => request.url === apiPath && request.method === 'POST' && JSON.stringify(request.body) === JSON.stringify({ token })), 'tracking must send the fragment token only in a JSON POST');
       assert(new URL(trackingPage.url()).search === '', 'tracking must keep the token out of the query string');
       assert(await trackingPage.evaluate((value) => !Object.entries(localStorage).flat().some((entry) => entry.includes(value)), token), 'tracking must keep the token out of localStorage');
@@ -373,8 +380,8 @@ async function checkRealModeRoutes() {
         reply = (route) => route.fulfill({ status, json: { code, message: heading } });
         await trackingPage.goto(`${trackingPath}#token=synthetic-${status}`);
         await trackingPage.getByRole('heading', { name: heading, exact: true }).waitFor();
-        await trackingPage.getByRole('button', { name: 'Request a code' }).waitFor();
-        assert(await trackingPage.getByRole('button', { name: 'Send a new link' }).count() === 0, 'public tracking must not expose the gallery recovery form');
+        await trackingPage.getByRole('button', { name: status === 410 ? 'Send a new tracking link' : 'Send tracking links', exact: true }).waitFor();
+        assert(await trackingPage.getByLabel('Email address you applied with').count() === (status === 404 ? 1 : 0), 'only a verified expired link can be sent without entering an email');
         assert(await trackingPage.getByRole('heading', { name: 'Official status' }).count() === 0, 'unavailable links should not display a fixture or previous status');
       });
     }
@@ -383,66 +390,61 @@ async function checkRealModeRoutes() {
       reply = (route) => route.abort('failed');
       await trackingPage.goto(`${trackingPath}#token=synthetic-network`);
       await trackingPage.getByRole('alert').filter({ hasText: 'Check your internet connection and try again.' }).waitFor();
-      reply = (route) => route.fulfill({ json: { referenceCode: 'APP-TRACKING-RETRY', officialStatus: 'Applied' } });
+      reply = (route) => route.fulfill({ json: trackingFixture('APP-TRACKING-RETRY', 'Applied') });
       await trackingPage.getByRole('button', { name: 'Try again' }).click();
-      await trackingPage.getByRole('heading', { name: 'APP-TRACKING-RETRY' }).waitFor();
+      await trackingPage.getByText('APP-TRACKING-RETRY', { exact: true }).first().waitFor();
     });
 
-    const requestPath = `${realBaseUrl}/api/public/tracking/recovery/request`;
-    const verifyPath = `${realBaseUrl}/api/public/tracking/recovery/verify`;
-    await check('candidate recovery: matched and unmatched requests have the same 202 confirmation', async () => {
+    const requestPath = `${realBaseUrl}/api/public/tracking/recovery/send`;
+    await check('candidate recovery: matched and unmatched email requests have the same confirmation', async () => {
       const payloads = [];
-      await trackingPage.route(requestPath, async (route) => {
-        payloads.push({ method: route.request().method(), body: route.request().postDataJSON() });
-        await route.fulfill({ status: 202, json: { message: 'If the details match an application, a verification email will be sent.' } });
-      });
-      const notices = [];
-      for (const email of ['matches@example.test', 'different@example.test']) {
-        await trackingPage.goto(trackingPath);
-        await trackingPage.getByRole('link', { name: 'Recover your tracking link' }).click();
-        await trackingPage.getByLabel('Application reference code').fill(' APP-SYNTHETIC ');
-        await trackingPage.getByLabel('Email address on your application').fill(email);
-        await trackingPage.getByRole('button', { name: 'Request a code' }).click();
-        const notice = trackingPage.getByRole('status').filter({ hasText: 'Check your email' });
-        await notice.waitFor();
-        notices.push(await notice.innerText());
-        await trackingPage.getByLabel('Verification code').waitFor();
+      const respond = async (route) => {
+        payloads.push(route.request().postDataJSON());
+        await route.fulfill({ status: 202, json: { message: 'Request accepted' } });
+      };
+      await trackingPage.route(requestPath, respond);
+      try {
+        const notices = [];
+        for (const email of ['matches@example.test', 'different@example.test']) {
+          await trackingPage.goto(trackingPath);
+          await trackingPage.getByRole('link', { name: 'Find your applications' }).click();
+          await trackingPage.getByLabel('Email address you applied with').fill(email);
+          await trackingPage.getByRole('button', { name: 'Send tracking links', exact: true }).click();
+          const notice = trackingPage.getByRole('status').filter({ hasText: 'Check your email' });
+          await notice.waitFor();
+          notices.push(await notice.innerText());
+          assert(await trackingPage.getByLabel(/reference code|verification code/i).count() === 0, 'recovery should only require access to the inbox');
+        }
+        assert(notices[0] === notices[1] && notices[0].includes('If a matching application is found'), 'confirmation must be identical for both cases');
+        assert(JSON.stringify(payloads) === JSON.stringify([{ email: 'matches@example.test' }, { email: 'different@example.test' }]), 'the request must send only the email field');
+      } finally {
+        await trackingPage.unroute(requestPath, respond);
       }
-      assert(notices[0] === notices[1] && notices[0].includes('If the details match an application'), 'request confirmation must be identical for both cases');
-      assert(payloads.length === 2 && payloads.every(({ method, body }) => method === 'POST' && body.referenceCode === 'APP-SYNTHETIC'), 'request should POST the reference code');
-      assert(payloads[0].body.email === 'matches@example.test' && payloads[1].body.email === 'different@example.test', 'request must send the entered email');
     });
 
-    for (const [status, message] of [
-      [200, 'Open the new tracking link in your email'],
-      [202, 'email delivery could not be confirmed'],
-      [400, 'This verification code is invalid or has expired'],
-    ]) {
-      await check(`candidate recovery: verification HTTP ${status} shows the correct next step`, async () => {
-        let request;
-        const respond = async (route) => {
-          request = route.request();
-          await route.fulfill({ status, json: status === 400 ? { code: 'INVALID_RECOVERY_CHALLENGE', message: 'Invalid' } : { message: 'Verification response' } });
-        };
-        await trackingPage.route(verifyPath, respond);
-        try {
-          await trackingPage.goto(`${trackingPath}/unavailable`);
-          await trackingPage.getByRole('button', { name: 'I have a verification code' }).click();
-          await trackingPage.getByLabel('Verification code').fill(' synthetic-challenge ');
-          await trackingPage.getByRole('button', { name: 'Verify code' }).click();
-          await trackingPage.getByRole(status === 400 ? 'alert' : 'status').filter({ hasText: message }).waitFor();
-          assert(request.method() === 'POST' && JSON.stringify(request.postDataJSON()) === JSON.stringify({ challenge: 'synthetic-challenge' }), 'verify should only POST the challenge');
-          if (status === 400) {
-            await trackingPage.getByRole('button', { name: 'Request a new code' }).click();
-            await trackingPage.getByLabel('Application reference code').waitFor();
-          } else {
-            assert(await trackingPage.getByLabel('Verification code').count() === 0, 'a consumed challenge should be removed from the form');
-          }
-        } finally {
-          await trackingPage.unroute(verifyPath, respond);
-        }
-      });
-    }
+    await check('candidate recovery: expired link can be sent in one click with retry on network failure', async () => {
+      const payloads = [];
+      const respond = async (route) => {
+        payloads.push(route.request().postDataJSON());
+        if (payloads.length === 1) await route.abort('failed');
+        else await route.fulfill({ status: 202, json: { message: 'Request accepted' } });
+      };
+      await trackingPage.route(requestPath, respond);
+      try {
+        reply = (route) => route.fulfill({ status: 410, json: { code: 'TRACKING_LINK_EXPIRED', message: 'This status link has expired' } });
+        await trackingPage.goto(`${trackingPath}#token=synthetic-expired`);
+        const send = trackingPage.getByRole('button', { name: 'Send a new tracking link' });
+        await send.click();
+        await trackingPage.getByRole('alert').filter({ hasText: 'Could not request tracking links' }).waitFor();
+        await send.click();
+        await trackingPage.getByRole('status').filter({ hasText: 'Check your email' }).waitFor();
+        assert(payloads.length === 2 && payloads.every((body) => JSON.stringify(body) === JSON.stringify({ token: 'synthetic-expired' })), 'the request must send only the expired token in JSON');
+        await trackingPage.getByRole('link', { name: 'Find all applications by email' }).click();
+        await trackingPage.getByLabel('Email address you applied with').waitFor();
+      } finally {
+        await trackingPage.unroute(requestPath, respond);
+      }
+    });
 
     await check('product dashboard: real mode shows API failures without requesting fixture metrics', async () => {
       const dashboardPage = await realContext.newPage();

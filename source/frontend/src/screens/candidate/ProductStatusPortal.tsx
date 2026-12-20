@@ -111,7 +111,7 @@ export function ProductStatusPortal() {
           Use the link in your application status email to view your application profile and current status.
         </Callout>
         <Button component={RouterLink} to="/candidate/tracking/unavailable" variant="outlined" sx={{ mt: 2 }}>
-          Recover your tracking link
+          Find your applications
         </Button>
       </TrackingLayout>
     );
@@ -125,7 +125,9 @@ export function ProductStatusPortal() {
       </TrackingLayout>
     );
   }
-  if (result.kind === 'unavailable') return <ProductLinkUnavailable reason={result.reason} />;
+  if (result.kind === 'unavailable') {
+    return <ProductLinkUnavailable reason={result.reason} expiredToken={result.reason === 'expired' ? token : undefined} />;
+  }
   if (result.kind === 'error') {
     return (
       <TrackingLayout>

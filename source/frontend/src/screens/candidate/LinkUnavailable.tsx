@@ -23,7 +23,7 @@ function LinkUnavailableLayout({ reason, description, children }: {
     <CandidateShell breadcrumb="Status link">
       <div style={{ maxWidth: 560 }}>
         <h1 style={{ margin: 0, fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>
-          {reason === 'invalid' ? 'This status link is not valid' : reason === 'expired' ? 'This status link has expired' : 'Recover your tracking link'}
+          {reason === 'invalid' ? 'This status link is not valid' : reason === 'expired' ? 'This status link has expired' : 'Find your applications'}
         </h1>
         <p style={{ margin: '8px 0 18px', fontSize: 15, lineHeight: 1.6, color: tokens.textSecondary }}>
           {description}
@@ -34,19 +34,18 @@ function LinkUnavailableLayout({ reason, description, children }: {
   );
 }
 
-export function ProductLinkUnavailable({ reason }: { reason?: LinkReason }) {
-  const [searchParams] = useScreenSearchParams();
-  const state = searchParams.get('state');
-  const linkReason = reason ?? (state === 'invalid' || state === 'expired' ? state : null);
-  const description = linkReason === 'invalid'
-    ? 'The link may be incomplete or was replaced by a newer one.'
-    : linkReason === 'expired' ? 'Status links stay valid for 72 hours.' : 'Use your application reference code and email address to request a verification code.';
+export function ProductLinkUnavailable({ reason, expiredToken }: { reason?: LinkReason; expiredToken?: string }) {
+  const description = reason === 'expired' && expiredToken
+    ? 'Send a new tracking link to the email address you used for this application.'
+    : 'Enter the email address you used to apply. We’ll send a link for each application we find.';
   return (
-    <LinkUnavailableLayout reason={linkReason} description={description}>
-      <Callout variant="info" title="Your application is unaffected">
-        If you received a more recent status email, open the link in that email.
-      </Callout>
-      <TrackingRecovery />
+    <LinkUnavailableLayout reason={reason ?? null} description={description}>
+      <TrackingRecovery key={expiredToken} expiredToken={expiredToken} />
+      {expiredToken && (
+        <Button component={RouterLink} to="/candidate/tracking/unavailable" sx={{ mt: 2 }}>
+          Find all applications by email
+        </Button>
+      )}
     </LinkUnavailableLayout>
   );
 }
