@@ -797,23 +797,24 @@ try {
   await check('product publishing: blocks missing, unapproved and invalid rubrics with corrective links', async () => {
     await productLogin();
     await spaGo('/jobs/JOB-PD');
-    await page.getByRole('button', { name: 'Publish job' }).click();
+    const publish = page.getByRole('button', { name: 'Publish job' });
     await page.getByText('Create a rubric with at least one criterion before publishing.').waitFor();
+    assert(await publish.isDisabled(), 'an empty draft cannot publish');
     await page.getByRole('link', { name: 'Review rubric' }).click();
     await page.getByRole('button', { name: 'Add criterion' }).click();
     await page.locator('#criterion-description-0').fill('Product design skills');
     await page.locator('#criterion-weight-0').fill('100');
     await page.getByRole('button', { name: 'Save rubric draft' }).click();
     await page.getByRole('link', { name: 'Back to job' }).click();
-    await page.getByRole('button', { name: 'Publish job' }).click();
     await page.getByText('Approve the rubric before publishing this job.').waitFor();
+    assert(await publish.isDisabled(), 'a saved draft cannot publish before approval');
 
     await page.getByRole('link', { name: 'Review rubric' }).click();
     await page.locator('#criterion-weight-0').fill('99');
     await page.getByRole('button', { name: 'Save rubric draft' }).click();
     await page.getByRole('link', { name: 'Back to job' }).click();
-    await page.getByRole('button', { name: 'Publish job' }).click();
     await page.getByText('Rubric weights must all be positive and total exactly 100% before publishing.').waitFor();
+    assert(await publish.isDisabled(), 'invalid total must disable publish');
     assert(await page.getByRole('button', { name: 'Confirm publish' }).count() === 0, 'invalid rubric must not open the confirmation dialog');
   });
 
@@ -835,8 +836,9 @@ try {
     await page.getByRole('button', { name: 'Copy public link' }).click();
     await page.getByText('Public link copied.').waitFor();
     assert(await page.evaluate(() => window.__copiedPublicUrl) === 'http://localhost:4173/public/jobs/product-designer', 'expected copy action to use the app public route');
-    await page.getByRole('link', { name: 'View rubric' }).click();
-    assert(await page.locator('#criterion-description-0').isDisabled(), 'rubric criteria must be frozen after publication');
+    await page.getByRole('link', { name: 'Edit rubric', exact: true }).click();
+    await page.getByRole('table', { name: 'Active rubric version 1' }).waitFor();
+    assert(await page.locator('#criterion-description-0').count() === 0, 'published criteria are read-only until a new draft is created');
     assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'published rubric must not expose save');
   });
 
@@ -1055,7 +1057,7 @@ try {
     assert(await page.locator('#criterion-description-1').inputValue() === 'Frontend experience', 'second proposed criterion should be Frontend experience');
     assert(await page.locator('#criterion-weight-1').inputValue() === '30', 'Frontend experience should have weight 30');
     assert(await page.locator('#criterion-months-1').inputValue() === '36', 'Frontend experience should require 36 months');
-    await page.getByText('No rubric saved', { exact: true }).waitFor();
+    await page.getByText('Unsaved changes', { exact: true }).waitFor();
     assert(await page.getByRole('button', { name: 'Approve rubric', exact: true }).isDisabled(), 'an unsaved proposal must block approval');
     await page.locator('#criterion-months-1').fill('42');
     const beforeSaving = await rubricMutationCounts();
@@ -1104,7 +1106,7 @@ try {
       await page.getByRole('link', { name: 'Create manually' }).click();
       await page.waitForURL('**/jobs/JOB-PD/rubric');
       await page.getByRole('heading', { name: 'Evaluation rubric', exact: true }).waitFor();
-      await page.getByText('No rubric saved', { exact: true }).waitFor();
+      await page.getByText('No approved rubric', { exact: true }).waitFor();
       const calls = await rubricMutationCounts();
       assert(calls.saves === 0 && calls.approvals === 0, 'failed generation and switching to manual must not mutate the rubric');
     });
@@ -1200,8 +1202,8 @@ try {
           return;
         }
         if (pathname === `/api${path}/approve` && method === 'POST') {
-          mutations.push({ method, pathname, csrf: request.headers()['x-csrf-token'] });
-          job = { ...job, rubric: { ...job.rubric, status: 'Approved' } };
+          mutations.push({ method, pathname, body: request.postDataJSON(), csrf: request.headers()['x-csrf-token'] });
+          job = { ...job, rubric: { ...job.rubric, status: 'Approved', revision: job.rubric.revision + 1 } };
           await route.fulfill({ json: job });
           return;
         }
@@ -1291,6 +1293,9 @@ try {
       await approve.click();
       await realPage.getByText('Rubric approved.', { exact: true }).waitFor();
       assert(mutations.length === 5 && mutations[4].method === 'POST' && mutations[4].pathname === `/api${path}/approve`, 'Approve must send a separate POST for this job');
+      assert(mutations[4].body?.expectedRubricId === job.rubric.id &&
+        mutations[4].body?.expectedRevision === job.rubric.revision - 1,
+      'Approve must identify the saved rubric and its revision');
       assert(mutations.every(({ csrf }) => csrf === 'rubric-csrf-fixture'), 'all POST and PUT requests must use the CSRF token from the session');
 
       // Reopen the original preview after another session has created or updated the rubric.
@@ -1359,21 +1364,28 @@ try {
     const activeCriteria = await activeRubric.innerText();
     const save = page.getByRole('button', { name: 'Save rubric draft' });
     assert(await save.count() === 0, 'Published job must require a draft before saving edits');
-    await page.getByRole('button', { name: 'Edit rubric', exact: true }).click();
+    const versions = page.getByRole('region', { name: 'Rubric versions' });
+    const createDraft = versions.getByRole('button', { name: 'Create rubric draft' });
+    await createDraft.click();
     await page.getByRole('heading', { name: 'Edit rubric draft (v2)' }).waitFor();
     const draftCriterion = page.locator('#criterion-description-0');
     assert(await draftCriterion.isEnabled(), 'criteria in the new draft must be editable');
     await draftCriterion.fill('Draft-only criterion');
+    await versions.getByText('Unsaved changes', { exact: true }).waitFor();
     await save.click();
-    await page.getByText(/Draft v2 saved/).waitFor();
+    await versions.getByText('Draft v2 saved', { exact: true }).waitFor();
     assert(await activeRubric.innerText() === activeCriteria, 'starting and saving a draft must preserve the active rubric');
+    await versions.getByRole('button', { name: 'Discard draft', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Discard draft', exact: true }).click();
+    await versions.getByText('No draft in progress', { exact: true }).waitFor();
+    assert(await activeRubric.innerText() === activeCriteria, 'discarding the draft must preserve the active rubric');
   });
 
   await check('product rubric: Closed jobs display read-only criteria without a save action', async () => {
     await productLogin();
     await spaGo('/jobs/JOB-PMM/rubric');
     await page.getByText('Rubrics are read-only after job closure.').waitFor();
-    assert(await page.getByRole('button', { name: 'Edit rubric', exact: true }).count() === 0, 'Closed job must not offer a new draft');
+    assert(await page.getByRole('button', { name: 'Create rubric draft', exact: true }).count() === 0, 'Closed job must not offer a new draft');
     assert(await page.getByRole('button', { name: 'Add criterion' }).count() === 0, 'Closed rubric criteria are read-only');
     assert(await page.getByRole('button', { name: 'Save rubric draft' }).count() === 0, 'Closed rubric must not expose save');
   });

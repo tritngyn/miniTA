@@ -322,10 +322,14 @@ export const mockJobsApi = {
     return structuredClone(updated);
   },
 
-  async approveRubric(jobId: string): Promise<JobResponse> {
+  async approveRubric(jobId: string, input: RubricDraftApproveRequest): Promise<JobResponse> {
     await waitForMockResponse('approveRubric');
     const current = getRecord(jobId);
     requireDraft(current);
+    if (current.rubric?.revision !== input.expectedRevision ||
+      (input.expectedRubricId && current.rubric?.id !== input.expectedRubricId)) {
+      throw new ApiError(409, { code: 'RUBRIC_REVISION_CONFLICT', message: 'This rubric changed after you opened it. Reload the latest version before approving.' });
+    }
     if (!current.rubric || current.rubric.criteria.length === 0 ||
       current.rubric.criteria.some((criterion) => weightCents(criterion.weight) === null) ||
       current.rubric.criteria.reduce((total, criterion) => total + (weightCents(criterion.weight) ?? 0), 0) !== 10000) {
@@ -367,7 +371,8 @@ export const mockJobsApi = {
     await waitForMockResponse('updateRubricDraft');
     const current = getRecord(jobId);
     if (current.status === 'Closed') throw new ApiError(409, { code: 'JOB_CLOSED', message: 'Closed jobs cannot edit their rubric.' });
-    if (!current.draftRubric || current.draftRubric.revision !== input.expectedRevision) {
+    if (!current.draftRubric || current.draftRubric.revision !== input.expectedRevision ||
+      (input.expectedRubricId && current.draftRubric.id !== input.expectedRubricId)) {
       throw new ApiError(409, { code: 'RUBRIC_REVISION_CONFLICT', message: 'This rubric draft was modified by another request.' });
     }
     const updated = updatedCopy({
@@ -390,17 +395,18 @@ export const mockJobsApi = {
     return structuredClone(updated);
   },
 
-  async discardRubricDraft(jobId: string, expectedRevision?: number): Promise<JobResponse> {
+  async discardRubricDraft(jobId: string, input: RubricDraftApproveRequest): Promise<JobResponse> {
     await waitForMockResponse('discardRubricDraft');
     const current = getRecord(jobId);
     if (current.status === 'Closed') throw new ApiError(409, { code: 'JOB_CLOSED', message: 'Closed jobs cannot edit their rubric.' });
     if (!current.draftRubric) {
-      throw new ApiError(expectedRevision === undefined ? 404 : 409, {
-        code: expectedRevision === undefined ? 'RUBRIC_DRAFT_NOT_FOUND' : 'RUBRIC_REVISION_CONFLICT',
+      throw new ApiError(409, {
+        code: 'RUBRIC_REVISION_CONFLICT',
         message: 'No edit draft exists for this job.',
       });
     }
-    if (expectedRevision !== undefined && current.draftRubric.revision !== expectedRevision) {
+    if (current.draftRubric.revision !== input.expectedRevision ||
+      (input.expectedRubricId && current.draftRubric.id !== input.expectedRubricId)) {
       throw new ApiError(409, { code: 'RUBRIC_REVISION_CONFLICT', message: 'This rubric draft was modified by another request.' });
     }
     const updated = updatedCopy({ ...current, draftRubric: null });
@@ -412,7 +418,8 @@ export const mockJobsApi = {
     await waitForMockResponse('approveRubricDraft');
     const current = getRecord(jobId);
     if (current.status === 'Closed') throw new ApiError(409, { code: 'JOB_CLOSED', message: 'Closed jobs cannot edit their rubric.' });
-    if (!current.draftRubric || current.draftRubric.revision !== input.expectedRevision) {
+    if (!current.draftRubric || current.draftRubric.revision !== input.expectedRevision ||
+      (input.expectedRubricId && current.draftRubric.id !== input.expectedRubricId)) {
       throw new ApiError(409, { code: 'RUBRIC_REVISION_CONFLICT', message: 'This rubric draft was modified by another request.' });
     }
     if (current.draftRubric.criteria.length === 0 ||

@@ -483,12 +483,12 @@ export function ProductJobDetail() {
   const canRequestPublish = job?.status === 'Draft' && job.id === jobId && !publishRefreshFailed;
   const readinessBlocker = job?.status === 'Draft' ? publishReadinessMessage(job) : null;
   const canConfirmPublish = canRequestPublish && !readinessBlocker;
+  const visiblePublishBlocker = publishBlocker ?? readinessBlocker;
 
   const requestPublish = () => {
-    if (!canRequestPublish || publishingRef.current) return;
+    if (!canConfirmPublish || publishingRef.current) return;
     setPublishError(null);
-    setPublishBlocker(readinessBlocker);
-    if (readinessBlocker) return;
+    setPublishBlocker(null);
     setPublishDialogOpen(true);
   };
 
@@ -627,7 +627,7 @@ export function ProductJobDetail() {
                   ) : null}
                 </div>
               ) : null}
-              {job.status === 'Draft' ? <Button sx={{ mt: 2 }} variant="contained" onClick={requestPublish} disabled={publishing || !canRequestPublish}>
+              {job.status === 'Draft' ? <Button sx={{ mt: 2 }} variant="contained" onClick={requestPublish} disabled={publishing || !canConfirmPublish}>
                 {publishing ? 'Publishing…' : 'Publish job'}
               </Button> : null}
               {job.status === 'Published' ? (
@@ -648,11 +648,11 @@ export function ProductJobDetail() {
               {!closeDialogOpen && closeError ? (
                 <Box sx={{ mt: 2 }}><Callout variant="error" role="alert" title="Could not close job">{closeError}</Callout></Box>
               ) : null}
-              {!publishDialogOpen && publishBlocker ? (
+              {!publishDialogOpen && visiblePublishBlocker ? (
                 <div style={{ marginTop: 16 }}>
-                  <Callout variant="warning" role="alert" title="Job is not ready to publish">{publishBlocker}</Callout>
-                  <Button sx={{ mt: 1 }} size="small" component={RouterLink} to={publishBlocker.startsWith('Add a job title') ? editPath : `/jobs/${encodeURIComponent(job.id)}/rubric`}>
-                    {publishBlocker.startsWith('Add a job title') ? 'Edit job details' : 'Review rubric'}
+                  <Callout variant="warning" role="alert" title="Job is not ready to publish">{visiblePublishBlocker}</Callout>
+                  <Button sx={{ mt: 1 }} size="small" component={RouterLink} to={visiblePublishBlocker.startsWith('Add a job title') ? editPath : `/jobs/${encodeURIComponent(job.id)}/rubric`}>
+                    {visiblePublishBlocker.startsWith('Add a job title') ? 'Edit job details' : 'Review rubric'}
                   </Button>
                 </div>
               ) : null}
