@@ -92,18 +92,20 @@ def active_tracking_token(db: Session, application_id: str) -> ApplicationTracki
         select(ApplicationTrackingToken).where(
             ApplicationTrackingToken.application_id == application_id,
             ApplicationTrackingToken.revoked_at.is_(None),
+            ~ApplicationTrackingToken.is_recovery,
         )
     )
 
 
 def new_tracking_token(
-    application_id: str, digest: str, issued_at: datetime
+    application_id: str, digest: str, issued_at: datetime, *, is_recovery: bool = False,
 ) -> ApplicationTrackingToken:
     return ApplicationTrackingToken(
         token_hash=digest,
         application_id=application_id,
         issued_at=issued_at,
         expires_at=issued_at + TRACKING_LIFETIME,
+        is_recovery=is_recovery,
     )
 
 

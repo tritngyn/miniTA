@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Header, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
@@ -24,6 +24,7 @@ from app.tracking.models import (
     ApplicationTrackingRecoveryChallenge,
     ApplicationTrackingToken,
 )
+from app.tracking.recovery import send_recovery_links
 from app.tracking.worker import (
     DeliveryUnknown,
     TrackingRecipient,
@@ -56,6 +57,12 @@ class TrackingRequest(BaseModel):
 
 class TrackingRecoveryRequest(BaseModel):
     referenceCode: str = Field(min_length=1, max_length=64)
+    email: str = Field(min_length=1, max_length=255)
+
+
+class TrackingRecoveryEmailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     email: str = Field(min_length=1, max_length=255)
 
 
@@ -277,6 +284,25 @@ def download_tracking_cv(
         content_disposition_type="attachment",
         headers=CV_PRIVATE_HEADERS,
     )
+
+
+@router.post("/api/public/tracking/recovery/send", status_code=202)
+def send_tracking_recovery(
+    body: TrackingRequest | TrackingRecoveryEmailRequest,
+    response: Response,
+    background_tasks: BackgroundTasks,
+) -> dict[str, str]:
+    response.headers.update(PRIVATE_HEADERS)
+    if isinstance(body, TrackingRequest):
+        background_tasks.add_task(send_recovery_links, token=body.token.strip())
+    else:
+        try:
+            email = email_address.validate_python(body.email.strip()).casefold()
+        except ValidationError:
+            email = None
+        if email:
+            background_tasks.add_task(send_recovery_links, email=email)
+    return {"message": "If we find a matching application, we'll send tracking links to its email address."}
 
 
 @router.post("/api/public/tracking/recovery/request", status_code=202)
