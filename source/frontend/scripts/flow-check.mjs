@@ -124,6 +124,9 @@ page.on('console', (message) => {
 });
 
 async function open(route) {
+  if (new URL(page.url()).origin === baseUrl) {
+    await page.evaluate(() => localStorage.removeItem('minita:mock-jobs:v1'));
+  }
   await page.goto(`${baseUrl}${route}`, { waitUntil: 'networkidle' });
   await page.waitForSelector('html[data-app-ready="true"]');
 }
@@ -1381,6 +1384,29 @@ try {
     await page.getByRole('dialog').getByRole('button', { name: 'Discard draft', exact: true }).click();
     await versions.getByText('No draft in progress', { exact: true }).waitFor();
     assert(await activeRubric.innerText() === activeCriteria, 'discarding the draft must preserve the active rubric');
+  });
+
+  await check('product rubric: v1 remains readable with v2 active and draft v3 in progress', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-UIX/rubric');
+    const v1 = page.getByRole('table', { name: 'Active rubric version 1' });
+    const originalCriteria = await v1.locator('tbody').innerText();
+    const createDraft = page.getByRole('button', { name: 'Create rubric draft' });
+    await createDraft.click();
+    await page.getByRole('heading', { name: 'Edit rubric draft (v2)' }).waitFor();
+    await page.locator('#criterion-description-0').fill('New approved criterion');
+    await page.getByRole('button', { name: 'Save rubric draft' }).click();
+    await page.getByRole('button', { name: 'Approve & apply v2', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Approve & apply v2', exact: true }).click();
+    const v2 = page.getByRole('table', { name: 'Active rubric version 2' });
+    await v2.getByText('New approved criterion').waitFor();
+    await createDraft.click();
+    await page.getByRole('heading', { name: 'Edit rubric draft (v3)' }).waitFor();
+    const history = page.getByRole('region', { name: 'Version history' });
+    await history.locator('summary').filter({ hasText: /v1.*Approved/ }).click();
+    const archived = history.getByRole('table', { name: 'Archived rubric version 1' });
+    assert(await archived.locator('tbody').innerText() === originalCriteria, 'v1 criteria and weights must be preserved');
+    assert(await v2.isVisible(), 'v2 must stay active while v3 is a draft');
   });
 
   await check('product rubric: Closed jobs display read-only criteria without a save action', async () => {

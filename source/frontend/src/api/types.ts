@@ -240,6 +240,7 @@ export interface JobResponse {
   screeningQuestions: ScreeningQuestionResponse[];
   rubric: RubricResponse | null;
   draftRubric?: RubricResponse | null;
+  rubricHistory?: RubricResponse[];
   /** Available in explicit development mocks; the current backend response omits it. */
   updatedAt?: string;
 }
