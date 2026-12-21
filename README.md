@@ -10,11 +10,6 @@ Introduction to Software Engineering project — **Mini Talent Assessment** is a
 - `pa/` — Hồ sơ các mốc PA0–PA5
 - `docker-compose.yml` — PostgreSQL + FastAPI API cho môi trường local
 
-## Staging miniTA
-
-Xem [hướng dẫn staging và cấu hình Gemini](docs/staging.md) để diễn tập trên
-máy hiện tại hoặc dùng chung bộ Compose khi cần deploy HTTPS.
-
 ## Chạy local với Docker Compose
 
 1. Tạo file `.env` từ mẫu:
