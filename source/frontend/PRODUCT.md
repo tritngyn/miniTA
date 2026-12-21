@@ -34,9 +34,8 @@ covers access control, job lifecycle, rubric authoring (manual and AI-assisted),
 application and status tracking, applicant review (notes, scorecard, status), and the
 recruitment dashboard. Nineteen screens were built in P2 on top of the P1 design system.
 
-A gallery at `/gallery` lists every screen, its scenarios and the open issues; it is a review
-tool and never appears in the 28 standard screenshots. There is no marketing homepage and no
-extra Screen ID for one.
+Reviewers can open individual screens and scenarios using the routes in `screen-manifest.json`.
+The public homepage is supplementary and has no Screen ID.
 
 ## Product rules the prototype shows
 
@@ -95,8 +94,7 @@ One in-memory fixture set is shared by every screen (`src/data/fixtures.ts`):
 - Rubrics for all three published jobs; the Frontend rubric is approved and holds three
   screening questions.
 
-`Reset demo data` in the review gallery restores the seed. Dates come from the fixed clock,
-never from the machine.
+Reloading the page restores the in-memory seed. Dates come from the fixed clock.
 
 ## Explicitly out of scope
 
@@ -122,14 +120,11 @@ browser and only the file name is kept.
 
 ## Public homepage (supplementary)
 
-`/` is a product introduction for demo viewers, not a business screen. It has no Screen ID and
-no entry in the manifest. It states who the product is for, shows five cropped screenshots of
-the prototype and links to the gallery, sign-in and the sample job. It is labelled
-`Interactive prototype · Sample data` and makes no commercial claims: no pricing, signup,
-customer logos, testimonials, integrations or job-board scope. Matching, AI and email wording
-follows the same OPEN issues as the app (AI drafts are reviewed by a recruiter, scores support
-human review, official status is set by a recruiter). The gallery remains a review tool at
-`/gallery`.
+`/` introduces miniTA and shows five cropped screenshots of the prototype.
+`Explore demo` opens a video dialog with a placeholder. `Go to your workspace` opens
+`/dashboard` through the staff sign-in flow. The homepage also links to sign-in, signup
+and the sample job. Matching, AI and email wording follows the same rules as the app.
+Recruiters review AI drafts and set official status. Scores support human review.
 
 ## Visual direction
 

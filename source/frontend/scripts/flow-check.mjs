@@ -2982,7 +2982,9 @@ try {
   await check('homepage: hero, features, steps and images render', async () => {
     await open('/');
     await page.getByRole('heading', { level: 1, name: /Recruiting for small teams/ }).waitFor();
-    await page.getByText('Interactive prototype · Sample data').first().waitFor();
+    const hero = page.getByRole('region', { name: /Recruiting for small teams/ });
+    assert(await hero.getByText('Interactive prototype · Sample data').count() === 0, 'expected no sample-data note in the hero');
+    assert(await hero.getByText(/Publish a job, review applications/).count() === 0, 'expected no description in the hero');
     assert((await page.locator('h2').count()) === 2, 'expected two section headings');
     assert((await page.locator('h3').count()) === 6, 'expected three feature blocks and three steps');
     await page.evaluate(async () => {
@@ -3000,10 +3002,51 @@ try {
     assert(images.every((image) => image.alt.length > 10), 'every homepage image needs descriptive alt text');
   });
 
-  await check('homepage: CTAs, anchors and sample-job link lead to the right routes', async () => {
+  await check('homepage: all three demo buttons open the same dialog and restore focus', async () => {
     await open('/');
-    await page.getByRole('link', { name: 'Explore demo' }).first().click();
-    await page.waitForURL('**/gallery');
+    const triggers = page.getByRole('button', { name: 'Explore demo', exact: true });
+    assert(await triggers.count() === 3, 'expected three demo buttons');
+    const dialog = page.getByRole('dialog', { name: 'Demo video' });
+    for (const [index, trigger] of (await triggers.all()).entries()) {
+      await trigger.click();
+      await dialog.getByText('Demo video coming soon.').waitFor();
+      assert(page.url() === `${baseUrl}/`, 'opening the demo must keep the homepage URL');
+      if (index === 0) await dialog.getByRole('button', { name: 'Close' }).click();
+      else await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      assert(await trigger.evaluate((element) => element === document.activeElement), 'expected focus on the demo button that opened the dialog');
+    }
+  });
+
+  await check('homepage: workspace CTA uses the protected dashboard for signed-out and signed-in staff', async () => {
+    for (const email of ['maya.chen@example.com', 'lena.fischer@example.com']) {
+      await open('/');
+      const workspace = page.getByRole('link', { name: 'Go to your workspace' });
+      assert(await workspace.getAttribute('href') === '/dashboard', 'workspace CTA must link to the dashboard');
+      await workspace.click();
+      await page.waitForURL('**/login');
+      await page.getByRole('heading', { name: 'Sign in to miniTA' }).waitFor();
+      await fillByLabel('Work email', email);
+      await fillByLabel('Password', 'secret-demo');
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await page.waitForURL('**/dashboard');
+      await page.getByRole('link', { name: 'miniTA home' }).click();
+      await workspace.click();
+      await page.waitForURL('**/dashboard');
+      await page.getByRole('heading', { name: /dashboard/i }).first().waitFor();
+    }
+  });
+
+  await check('homepage: removed gallery and unknown paths show page not found', async () => {
+    for (const path of ['/gallery', '/unknown-page']) {
+      await open(path);
+      await page.getByRole('heading', { name: 'Page not found' }).waitFor();
+      await page.getByRole('link', { name: 'Back to homepage' }).click();
+      await page.waitForURL(`${baseUrl}/`);
+    }
+  });
+
+  await check('homepage: sign-in, anchors and sample-job link lead to the right routes', async () => {
     await open('/');
     await page.getByRole('link', { name: 'Sign in', exact: true }).first().click();
     await page.waitForURL('**/login');
@@ -3012,7 +3055,7 @@ try {
     await page.waitForURL('**/public/jobs/backend-engineer-2026');
     await page.getByRole('heading', { name: 'Software Engineer (Backend)' }).waitFor();
     await open('/');
-    await page.getByRole('link', { name: 'See how it works' }).click();
+    await page.getByRole('link', { name: 'How it works', exact: true }).click();
     assert(await page.evaluate(() => location.hash === '#how-it-works'), 'anchor did not update the hash');
     assert(await page.locator('#how-it-works').isVisible(), 'anchor target is not visible');
   });
@@ -3028,6 +3071,13 @@ try {
     assert(overflow <= 1, `homepage overflows by ${overflow}px at 390px`);
     const signInBox = await mobilePage.getByRole('link', { name: 'Sign in', exact: true }).first().boundingBox();
     assert(signInBox && signInBox.x + signInBox.width <= 390, 'Sign in leaves the viewport');
+    await mobilePage.getByRole('button', { name: 'Explore demo' }).first().click();
+    const dialog = mobilePage.getByRole('dialog', { name: 'Demo video' });
+    const placeholder = await dialog.getByText('Demo video coming soon.').boundingBox();
+    assert(placeholder && placeholder.x >= 0 && placeholder.x + placeholder.width <= 390, 'video placeholder leaves the viewport');
+    assert(Math.abs(placeholder.width / placeholder.height - 16 / 9) < 0.02, 'video placeholder must be 16:9');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.waitFor({ state: 'hidden' });
     await mobile.close();
   });
 

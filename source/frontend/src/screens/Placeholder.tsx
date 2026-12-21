@@ -6,6 +6,15 @@ import { PageHeader } from '../components/PageHeader';
 import { manifest, screenById } from '../manifest';
 import { tokens } from '../theme';
 
+export function NotFoundPage() {
+  return (
+    <Box component="main" sx={{ maxWidth: 620, mx: 'auto', px: 3, py: 8 }}>
+      <PageHeader title="Page not found" description="The page you requested could not be found." />
+      <RouterLink to="/">Back to homepage</RouterLink>
+    </Box>
+  );
+}
+
 export function PlaceholderScreen() {
   const { screenId } = useParams();
   const screen = screenId ? screenById.get(screenId) : undefined;
@@ -14,7 +23,7 @@ export function PlaceholderScreen() {
     return (
       <HrShell breadcrumb="Not found">
         <PageHeader title="Screen not found" description={`No screen with ID ${screenId ?? ''} exists in the manifest.`} />
-        <RouterLink to="/gallery">Back to the review gallery</RouterLink>
+        <RouterLink to="/">Back to homepage</RouterLink>
       </HrShell>
     );
   }
@@ -23,7 +32,7 @@ export function PlaceholderScreen() {
     <HrShell breadcrumb="Prototype">
       <PageHeader
         title={`${screen.screenId} · ${screen.name}`}
-        description="This screen is scheduled for the next prototype phase. Its audit note and open issues are recorded in the review gallery."
+        description="This screen is scheduled for the next prototype phase."
       />
       <Box
         sx={{
@@ -46,7 +55,7 @@ export function PlaceholderScreen() {
         </dl>
       </Box>
       <p style={{ marginTop: 20, fontSize: 14 }}>
-        <RouterLink to="/gallery">Back to the review gallery</RouterLink>
+        <RouterLink to="/">Back to homepage</RouterLink>
         <span style={{ color: tokens.textMuted }}> · {manifest.screens.length} screens in the manifest</span>
       </p>
     </HrShell>

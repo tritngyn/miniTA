@@ -2,7 +2,7 @@
   "version": 1,
   "fixedClock": "2025-11-20T09:00:00.000Z",
   "imagesRoot": "../miniTA-screen-images",
-  "notes": "Single source for the review gallery, screenshot runs and completeness checks. 'sources' and 'outputs' are relative to miniTA-screen-images. Screen IDs, routes and basenames are frozen; extra states are query parameters on the same screen, never new IDs.",
+  "notes": "Single source for screenshot runs and completeness checks. 'sources' and 'outputs' are relative to miniTA-screen-images. Screen IDs, routes and basenames are frozen; extra states are query parameters on the same screen, never new IDs.",
   "screens": [
     {
       "screenId": "SCR-01",

@@ -24,23 +24,28 @@ interface AuthContextValue extends AuthState {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const initialState: AuthState = { status: 'loading', user: null, csrfToken: null, error: null };
+const signedOutState: AuthState = { ...initialState, status: 'unauthenticated' };
 
 function authenticatedState(session: SessionResponse): AuthState {
   return { status: 'authenticated', user: session.user, csrfToken: session.csrfToken, error: null };
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<AuthState>(initialState);
-  const location = useLocation();
+  const [sessionState, setState] = useState<AuthState | null>(null);
+  const { pathname } = useLocation();
   const sessionCheckStarted = useRef(false);
+  const publicRoute = pathname === '/' || pathname === '/signup' ||
+    pathname.startsWith('/screens/') || pathname.startsWith('/public/') ||
+    pathname.startsWith('/candidate/');
+  const state = sessionState ?? (publicRoute ? signedOutState : initialState);
 
   const refreshSession = useCallback(async () => {
-    setState((current) => ({ ...current, status: 'loading', error: null }));
+    setState((current) => ({ ...(current ?? initialState), status: 'loading', error: null }));
     try {
       setState(authenticatedState(await authApi.getSession()));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
-        setState({ status: 'unauthenticated', user: null, csrfToken: null, error: null });
+        setState(signedOutState);
       } else {
         setState({
           status: 'error',
@@ -53,26 +58,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const publicRoute = location.pathname === '/' || location.pathname === '/gallery' ||
-      location.pathname === '/signup' ||
-      location.pathname.startsWith('/screens/') || location.pathname.startsWith('/public/') ||
-      location.pathname.startsWith('/candidate/');
-    if (publicRoute) {
-      if (!sessionCheckStarted.current) {
-        setState((current) => current.status === 'loading'
-          ? { status: 'unauthenticated', user: null, csrfToken: null, error: null }
-          : current);
-      }
-      return;
-    }
-    if (!sessionCheckStarted.current) {
+    if (!publicRoute && !sessionCheckStarted.current) {
       sessionCheckStarted.current = true;
       void refreshSession();
     }
-  }, [location.pathname, refreshSession]);
+  }, [publicRoute, refreshSession]);
 
   const login = useCallback(async (credentials: LoginRequest) => {
-    setState((current) => ({ ...current, status: 'loading', error: null }));
+    setState((current) => ({ ...(current ?? initialState), status: 'loading', error: null }));
     try {
       const session = await authApi.login(credentials);
       setState(authenticatedState(session));

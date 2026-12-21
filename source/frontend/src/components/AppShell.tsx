@@ -33,7 +33,7 @@ export function HrShell({ children, breadcrumb, headerActions, hiringManagerName
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const narrow = useMediaQuery('(max-width: 760px)');
   const compact = narrow && pathname.startsWith('/applicants/');
-  const productRoute = pathname !== '/' && pathname !== '/gallery' && !pathname.startsWith('/screens/');
+  const productRoute = pathname !== '/' && !pathname.startsWith('/screens/');
   const recruiter = auth.user?.role === 'Recruiter';
   const items = productRoute
     ? (recruiter ? navItems : [

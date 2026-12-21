@@ -16,7 +16,7 @@ import { useAuth } from './auth/AuthProvider';
 import type { StaffRole } from './api/types';
 import { jobs as prototypeJobs } from './data/fixtures';
 
-/** Map prototype screen URLs to product routes while keeping /screens/* available to the gallery. */
+/** Map prototype screen URLs to product routes while retaining direct access to /screens/*. */
 export function productPathForScreen(to: To, productMode: boolean): To {
   if (!productMode || typeof to !== 'string' || !to.startsWith('/screens/')) return to;
 
@@ -90,7 +90,7 @@ export function useScreenNavigate() {
 
 export function useProductMode() {
   const { pathname } = useLocation();
-  return !pathname.startsWith('/screens/') && pathname !== '/gallery';
+  return !pathname.startsWith('/screens/');
 }
 
 /** Product path parameters are exposed under the query keys already used by the prototype screens. */
@@ -138,7 +138,6 @@ export function resolvePostLoginTarget(
     path === '/login' ||
     path === '/signup' ||
     path === '/access-denied' ||
-    path === '/gallery' ||
     path.startsWith('/screens/') ||
     path.startsWith('/public/') ||
     path.startsWith('/candidate/')

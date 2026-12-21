@@ -124,8 +124,8 @@ button:focus-visible,
 .site-header button:focus-visible,
 .rail-link:focus-visible,
 .brand-home-link:focus-visible,
-.home-hero a:focus-visible,
-.home-footer a:focus-visible {
+.home-hero :is(a, button):focus-visible,
+.home-footer :is(a, button):focus-visible {
   outline-color: var(--minita-blue-light) !important;
 }
 

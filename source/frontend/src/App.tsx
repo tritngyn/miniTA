@@ -1,10 +1,9 @@
 import { useEffect } from 'react';
-import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { ApplicantInbox } from './screens/hr/ApplicantInbox';
 import { RubricBuilder } from './screens/hr/RubricBuilder';
 import { ApplicationForm } from './screens/candidate/ApplicationForm';
-import { Gallery } from './gallery/Gallery';
-import { PlaceholderScreen } from './screens/Placeholder';
+import { NotFoundPage, PlaceholderScreen } from './screens/Placeholder';
 import { LoginScreen, AccessDeniedScreen, SignupScreen } from './screens/auth/AuthScreens';
 import { TeamInvitations } from './screens/hr/TeamInvitations';
 import { JobForm } from './screens/hr/JobForm';
@@ -121,7 +120,6 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<HomePage />} />
-      <Route path="/gallery" element={<Gallery />} />
       <Route path="/screens/:screenId" element={<ScreenHost />} />
       <Route path="/login" element={<ScreenHost screenId="SCR-01" />} />
       <Route path="/signup" element={<SignupScreen />} />
@@ -147,7 +145,7 @@ export default function App() {
       <Route path="/candidate/applications/:applicationId/submitted" element={<ScreenHost screenId="SCR-14" />} />
       <Route path="/candidate/tracking/unavailable" element={<ScreenHost screenId="SCR-16" />} />
       <Route path="/candidate/tracking" element={<ScreenHost screenId="SCR-15" />} />
-      <Route path="*" element={<Navigate to="/gallery" replace />} />
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );
 }

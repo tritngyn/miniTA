@@ -1,8 +1,24 @@
+import { useState, type MouseEvent } from 'react';
 import { ScreenLink as RouterLink } from '../../routing';
 import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import './homepage.css';
 
 export function HomePage() {
+  const [demoOpen, setDemoOpen] = useState(false);
+
+  function openDemo(event: MouseEvent<HTMLButtonElement>) {
+    event.currentTarget.focus({ preventScroll: true });
+    setDemoOpen(true);
+  }
+
+  function closeDemo() {
+    setDemoOpen(false);
+  }
+
   return (
     <div className="home">
       <a className="home-skip" href="#main">
@@ -32,19 +48,14 @@ export function HomePage() {
           <div className="home-shell home-hero-grid">
             <div className="home-hero-copy">
               <h1 id="hero-title">Recruiting for small teams, from job post to decision.</h1>
-              <p>
-                Publish a job, review applications with clear evidence, and keep candidates informed in one
-                workspace.
-              </p>
               <div className="home-actions">
-                <Button variant="contained" component={RouterLink} to="/gallery">
+                <Button variant="contained" onClick={openDemo} aria-haspopup="dialog">
                   Explore demo
                 </Button>
-                <Button variant="outlined" href="#how-it-works">
-                  See how it works
+                <Button variant="outlined" component={RouterLink} to="/dashboard">
+                  Go to your workspace
                 </Button>
               </div>
-              <p className="home-note">Interactive prototype · Sample data</p>
             </div>
 
             <figure className="home-figure">
@@ -178,10 +189,10 @@ export function HomePage() {
             </ol>
 
             <div className="home-cta">
-              <Button variant="contained" component={RouterLink} to="/gallery">
+              <Button variant="contained" onClick={openDemo} aria-haspopup="dialog">
                 Explore demo
               </Button>
-              <p>Open the interactive prototype with sample data.</p>
+              <p>Watch a walkthrough of the miniTA workspace.</p>
             </div>
           </div>
         </section>
@@ -198,10 +209,20 @@ export function HomePage() {
           <nav aria-label="Footer">
             <RouterLink to="/screens/SCR-01" state={null}>Sign in</RouterLink>
             <RouterLink to="/signup">Sign up</RouterLink>
-            <RouterLink to="/gallery">Explore demo</RouterLink>
+            <button type="button" onClick={openDemo} aria-haspopup="dialog">Explore demo</button>
           </nav>
         </div>
       </footer>
+
+      <Dialog open={demoOpen} onClose={closeDemo} aria-labelledby="home-demo-title" fullWidth maxWidth="md">
+        <DialogTitle id="home-demo-title">Demo video</DialogTitle>
+        <DialogContent>
+          <div className="home-demo-media">Demo video coming soon.</div>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeDemo} autoFocus>Close</Button>
+        </DialogActions>
+      </Dialog>
     </div>
   );
 }
