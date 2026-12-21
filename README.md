@@ -55,8 +55,7 @@ docker compose run --rm --no-deps -v "./source/backend/tests:/app/tests:ro" api 
 docker compose up -d matching
 ```
 
-Xem [contract backend PA5](docs/pa5-backend-contract.md) để nối Close Job, AI Rubric,
-Matching, Notes, Scorecard và Dashboard. Để bật AI Rubric, cấu hình
+Để bật AI Rubric, cấu hình
 `AI_RUBRIC_URL`, `AI_RUBRIC_MODEL` và `AI_RUBRIC_API_KEY` nếu provider yêu cầu
 xác thực. URL trỏ tới endpoint Chat Completions hỗ trợ JSON mode. Có thể bỏ trống
 cấu hình AI trong môi trường dùng rubric thủ công.
