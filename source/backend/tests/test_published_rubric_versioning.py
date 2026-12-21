@@ -299,6 +299,15 @@ def test_published_rubric_versioning_isolates_old_and_new_applications(
         assert approved_body["rubric"]["status"] == "Approved"
         v2_rubric_id = approved_body["rubric"]["id"]
         assert v2_rubric_id != v1_rubric_id
+        assert approved_body["rubricHistory"] == [job["rubric"]]
+
+        third_draft = client.post(f"/api/jobs/{job_id}/rubric/draft", headers=headers)
+        assert third_draft.status_code == 200, third_draft.text
+        detail = client.get(f"/api/jobs/{job_id}")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["draftRubric"]["versionNumber"] == 3
+        assert detail.json()["rubric"]["id"] == v2_rubric_id
+        assert detail.json()["rubricHistory"] == [job["rubric"]]
 
         # Verify v1 rubric and criterion IDs remain completely intact in DB.
         with SessionLocal() as db:

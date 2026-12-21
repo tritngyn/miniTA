@@ -306,6 +306,7 @@ class JobDetailOut(BaseModel):
     draft_rubric: RubricOut | None = Field(
         default=None, serialization_alias="draftRubric"
     )
+    rubric_history: list[RubricOut] = Field(default_factory=list, serialization_alias="rubricHistory")
 
 
 class JobPublishOut(BaseModel):
