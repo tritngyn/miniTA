@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     smtp_username: str | None = None
     smtp_password: str | None = None
     ai_matching_enabled: bool = False
+    ai_rubric_provider: str = ""
     ai_rubric_url: str = ""
     ai_rubric_model: str = ""
     ai_rubric_api_key: SecretStr | None = None

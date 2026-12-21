@@ -278,7 +278,10 @@ async def generate_rubric_draft(
     else:
         context = context_or_description
 
-    gemini = settings.ai_rubric_url.startswith("https://generativelanguage.googleapis.com/")
+    gemini = (
+        settings.ai_rubric_provider == "gemini"
+        or settings.ai_rubric_url.startswith("https://generativelanguage.googleapis.com/")
+    )
     if not settings.ai_rubric_url or not settings.ai_rubric_model or (gemini and not settings.ai_rubric_api_key):
         raise AppError(503, "AI_RUBRIC_UNAVAILABLE", "AI is unavailable. Create the rubric manually.")
 

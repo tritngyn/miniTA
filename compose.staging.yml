@@ -50,9 +50,10 @@ services:
       APP_ENV: ${APP_ENV:-local}
       CORS_ORIGINS: ${STAGING_ORIGIN:-http://127.0.0.1:58180}
       DEMO_SEED_PASSWORD: ${DEMO_SEED_PASSWORD:-}
-      AI_RUBRIC_URL: ${AI_RUBRIC_URL:-}
-      AI_RUBRIC_MODEL: ${AI_RUBRIC_MODEL:-}
-      AI_RUBRIC_API_KEY: ${AI_RUBRIC_API_KEY:-}
+      AI_RUBRIC_PROVIDER: ${AI_DRAFT_PROVIDER:-}
+      AI_RUBRIC_URL: ${AI_DRAFT_URL:-${AI_RUBRIC_URL:-}}
+      AI_RUBRIC_MODEL: ${AI_DRAFT_MODEL:-${AI_RUBRIC_MODEL:-}}
+      AI_RUBRIC_API_KEY: ${AI_DRAFT_API_KEY:-${AI_RUBRIC_API_KEY:-}}
     volumes:
       - cvdata:/var/lib/minita/cvs
     depends_on:
