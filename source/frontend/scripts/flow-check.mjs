@@ -840,7 +840,15 @@ try {
     await publicLink.waitFor();
     await page.getByRole('button', { name: 'Copy public link' }).click();
     await page.getByText('Public link copied.').waitFor();
-    assert(await page.evaluate(() => window.__copiedPublicUrl) === 'http://localhost:4173/public/jobs/product-designer', 'expected copy action to use the app public route');
+    assert(await page.evaluate(() => window.__copiedPublicUrl) === `${baseUrl}/public/jobs/product-designer`, 'expected copy action to use the app public route');
+    assert(await page.getByRole('heading', { name: 'Job metadata' }).count() === 0, 'job metadata should be hidden');
+    const [publicPage] = await Promise.all([page.waitForEvent('popup'), publicLink.click()]);
+    try {
+      await publicPage.getByRole('heading', { name: 'Product Designer', exact: true }).waitFor();
+      assert(new URL(page.url()).pathname === '/jobs/JOB-PD', 'opening the public URL must keep staff on the job detail');
+    } finally {
+      await publicPage.close();
+    }
     await page.getByRole('link', { name: 'Edit rubric', exact: true }).click();
     await page.getByRole('table', { name: 'Active rubric version 1' }).waitFor();
     assert(await page.locator('#criterion-description-0').count() === 0, 'published criteria are read-only until a new draft is created');
@@ -916,10 +924,17 @@ try {
     await page.getByText('Closed', { exact: true }).waitFor();
     assert(await close.count() === 0, 'Closed job still exposes the close action');
 
-    await page.getByRole('link', { name: 'Open public page' }).click();
-    await page.getByText('This job is closed', { exact: true }).waitFor();
-    assert(await page.getByRole('button', { name: 'Applications closed' }).isDisabled(), 'Closed public job should not accept applications');
-    assert(await page.getByRole('link', { name: 'Apply for this job' }).count() === 0, 'Closed public job still exposes an Apply link');
+    const [publicPage] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.getByRole('link', { name: 'Open public page' }).click(),
+    ]);
+    try {
+      await publicPage.getByText('This job is closed', { exact: true }).waitFor();
+      assert(await publicPage.getByRole('button', { name: 'Applications closed' }).isDisabled(), 'Closed public job should not accept applications');
+      assert(await publicPage.getByRole('link', { name: 'Apply for this job' }).count() === 0, 'Closed public job still exposes an Apply link');
+    } finally {
+      await publicPage.close();
+    }
     await spaGo('/jobs');
     const row = page.getByRole('row').filter({ hasText: 'Software Engineer (Frontend)' });
     await row.getByText('Closed', { exact: true }).waitFor();

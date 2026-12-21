@@ -661,11 +661,15 @@ export function ProductJobDetail() {
                 <div style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${tokens.border}` }}>
                   <h3 style={{ margin: '0 0 8px', fontSize: 14, fontWeight: 600 }}>Public job link</h3>
                   <p style={{ margin: '0 0 12px', overflowWrap: 'anywhere', fontSize: 13, color: tokens.textSecondary }}>
-                    <RouterLink to={publicPath}>{new URL(publicPath, window.location.origin).toString()}</RouterLink>
+                    <RouterLink to={publicPath} target="_blank" rel="noopener noreferrer">
+                      {new URL(publicPath, window.location.origin).toString()}
+                    </RouterLink>
                   </p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     <Button size="small" variant="outlined" onClick={() => void copyPublicLink(publicPath)}>Copy public link</Button>
-                    <Button size="small" variant="text" component={RouterLink} to={publicPath}>Open public page</Button>
+                    <Button size="small" variant="text" component={RouterLink} to={publicPath} target="_blank" rel="noopener noreferrer">
+                      Open public page
+                    </Button>
                   </div>
                   {copyFeedback ? <p role="status" aria-live="polite" style={{ margin: '8px 0 0', fontSize: 13, color: copyFeedback.startsWith('Could not') ? tokens.danger : tokens.success }}>{copyFeedback}</p> : null}
                 </div>
@@ -760,16 +764,6 @@ export function ProductJobDetail() {
                   </div>
                 )}
               </div>
-            </Surface>
-          </Section>
-
-          <Section title="Job metadata" id="job-metadata">
-            <Surface>
-              <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: '1fr auto', gap: '10px 16px', fontSize: 13.5 }}>
-                <dt style={{ color: tokens.textSecondary }}>Job ID</dt><dd style={{ margin: 0, fontFamily: 'monospace' }}>{job.id}</dd>
-                <dt style={{ color: tokens.textSecondary }}>Slug</dt><dd style={{ margin: 0 }}>{job.slug}</dd>
-                <dt style={{ color: tokens.textSecondary }}>Assigned managers</dt><dd style={{ margin: 0 }}>{job.assignedManagers.length}</dd>
-              </dl>
             </Surface>
           </Section>
         </div>
