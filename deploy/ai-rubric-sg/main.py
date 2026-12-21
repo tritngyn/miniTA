@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ GEMINI_MODEL = os.environ["GEMINI_MODEL"].strip()
 RUBRIC_SERVICE_TOKEN = os.environ["RUBRIC_SERVICE_TOKEN"].strip()
 
 MAX_BODY_BYTES = 64 * 1024
+GEMINI_TIMEOUT_SECONDS = 25
 
 if not all((GEMINI_API_KEY, GEMINI_MODEL, RUBRIC_SERVICE_TOKEN)):
     raise RuntimeError("Gemini model, Gemini key, and service token are required.")
@@ -52,13 +54,15 @@ async def create_rubric_draft(request: Request) -> Response:
     payload["model"] = GEMINI_MODEL
 
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            upstream = await client.post(
-                GEMINI_URL,
-                headers={"Authorization": f"Bearer {GEMINI_API_KEY}"},
-                json=payload,
-            )
-    except httpx.TimeoutException as exc:
+        async with asyncio.timeout(GEMINI_TIMEOUT_SECONDS):
+            timeout = httpx.Timeout(GEMINI_TIMEOUT_SECONDS, connect=5.0)
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                upstream = await client.post(
+                    GEMINI_URL,
+                    headers={"Authorization": f"Bearer {GEMINI_API_KEY}"},
+                    json=payload,
+                )
+    except (TimeoutError, httpx.TimeoutException) as exc:
         logger.warning("Gemini request timed out")
         raise HTTPException(status_code=504, detail="Gemini timed out") from exc
     except httpx.RequestError as exc:
@@ -68,6 +72,8 @@ async def create_rubric_draft(request: Request) -> Response:
     if upstream.status_code == 429:
         raise HTTPException(status_code=429, detail="Gemini rate limit reached")
 
+    if upstream.status_code == 504:
+        raise HTTPException(status_code=504, detail="Gemini timed out")
     if not upstream.is_success:
         logger.warning("Gemini returned HTTP %s", upstream.status_code)
         raise HTTPException(
