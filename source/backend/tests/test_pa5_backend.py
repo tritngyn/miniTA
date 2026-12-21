@@ -73,7 +73,12 @@ def test_close_preserves_link_and_applications(client, review_data):
 @pytest.mark.parametrize("scenario, status, code", [
     ("ok", 200, None),
     ("no_aliases", 200, None),
+    ("weights", 200, None),
+    ("recover_timeout", 200, None),
+    ("recover_truncated", 200, None),
+    ("recover_invalid", 200, None),
     ("timeout", 504, "AI_RUBRIC_TIMEOUT"),
+    ("gateway_timeout", 504, "AI_RUBRIC_TIMEOUT"),
     ("invalid", 502, "AI_RUBRIC_INVALID_RESPONSE"),
     ("unavailable", 503, "AI_RUBRIC_UNAVAILABLE"),
 ])
@@ -86,6 +91,7 @@ def test_ai_preview_and_manual_fallback(client, monkeypatch, draft_job, scenario
         ai_rubric_model="test", ai_rubric_api_key="fake-test-key",
     ))
     request_client = httpx.AsyncClient
+    attempts = []
 
     def provider(request):
         body = json.loads(request.content)
@@ -96,14 +102,23 @@ def test_ai_preview_and_manual_fallback(client, monkeypatch, draft_job, scenario
         items = schema["properties"]["criteria"]["items"]
         assert items["properties"]["aliases"] == {"type": "array", "items": {"type": "string"}}
         assert "aliases" in items["required"]
+        attempts.append(body["messages"][0]["content"])
         if scenario == "timeout":
             raise httpx.ReadTimeout("test", request=request)
+        if scenario == "gateway_timeout" or (scenario == "recover_timeout" and len(attempts) == 1):
+            return httpx.Response(504)
+        if scenario == "recover_truncated" and len(attempts) == 1:
+            return httpx.Response(200, json={"choices": [{
+                "finish_reason": "length", "message": {"content": "{\"criteria\":["},
+            }]})
+        if scenario == "invalid" or (scenario == "recover_invalid" and len(attempts) == 1):
+            return httpx.Response(200, json={"choices": [None]})
         if scenario == "unavailable":
             return httpx.Response(503)
         criterion = {
             "name": "React",
             "criterionType": "required_skill",
-            "weight": "99.00" if scenario == "invalid" else "100.00",
+            "weight": "99.00" if scenario == "weights" else "100.00",
         }
         if scenario == "ok":
             criterion["aliases"] = ["ReactJS", "React.js"]
@@ -115,6 +130,11 @@ def test_ai_preview_and_manual_fallback(client, monkeypatch, draft_job, scenario
         transport=httpx.MockTransport(provider), **kwargs
     ))
     response = client.post(f"{path}/rubric/ai-draft", headers=headers)
+    expects_retry = scenario.startswith("recover_") or scenario in {"timeout", "gateway_timeout", "invalid"}
+    assert len(attempts) == (2 if expects_retry else 1)
+    if scenario in {"recover_truncated", "recover_invalid", "invalid"}:
+        assert attempts[1].startswith(attempts[0])
+        assert "one complete, compact JSON object" in attempts[1]
     if scenario == "ok":
         legacy_request = client.post(f"{path}/rubric/ai-draft", headers=headers, json={
             "jobDescription": "An unsaved replacement from an older client",

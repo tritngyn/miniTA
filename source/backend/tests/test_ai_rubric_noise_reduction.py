@@ -1,6 +1,7 @@
 """Acceptance tests for long-JD noise reduction, source grounding, duration, and aliases."""
 
 import json
+from decimal import Decimal
 from uuid import uuid4
 
 import httpx
@@ -384,3 +385,17 @@ def test_non_standard_headings_manual_selection_and_vietnamese_headings(
         )
     finally:
         _cleanup_jobs(job["id"])
+
+
+def test_weight_normalization_rounds_to_exact_total_with_small_weights():
+    draft = ai_rubric.AiRubricDraftOut.model_validate({
+        "criteria": [
+            {"name": "Python", "criterionType": "required_skill", "weight": "100.00"},
+            {"name": "Docker", "criterionType": "required_skill", "weight": "0.01"},
+            {"name": "Git", "criterionType": "required_skill", "weight": "0.01"},
+        ],
+    })
+    ai_rubric._rebalance_weights(draft.criteria)
+    assert [item.weight for item in draft.criteria] == [
+        Decimal("99.98"), Decimal("0.01"), Decimal("0.01")
+    ]
