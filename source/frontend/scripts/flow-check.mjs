@@ -124,6 +124,9 @@ page.on('console', (message) => {
 });
 
 async function open(route) {
+  if (new URL(page.url()).origin === baseUrl) {
+    await page.evaluate(() => localStorage.removeItem('minita:mock-jobs:v1'));
+  }
   await page.goto(`${baseUrl}${route}`, { waitUntil: 'networkidle' });
   await page.waitForSelector('html[data-app-ready="true"]');
 }
@@ -837,7 +840,15 @@ try {
     await publicLink.waitFor();
     await page.getByRole('button', { name: 'Copy public link' }).click();
     await page.getByText('Public link copied.').waitFor();
-    assert(await page.evaluate(() => window.__copiedPublicUrl) === 'http://localhost:4173/public/jobs/product-designer', 'expected copy action to use the app public route');
+    assert(await page.evaluate(() => window.__copiedPublicUrl) === `${baseUrl}/public/jobs/product-designer`, 'expected copy action to use the app public route');
+    assert(await page.getByRole('heading', { name: 'Job metadata' }).count() === 0, 'job metadata should be hidden');
+    const [publicPage] = await Promise.all([page.waitForEvent('popup'), publicLink.click()]);
+    try {
+      await publicPage.getByRole('heading', { name: 'Product Designer', exact: true }).waitFor();
+      assert(new URL(page.url()).pathname === '/jobs/JOB-PD', 'opening the public URL must keep staff on the job detail');
+    } finally {
+      await publicPage.close();
+    }
     await page.getByRole('link', { name: 'Edit rubric', exact: true }).click();
     await page.getByRole('table', { name: 'Active rubric version 1' }).waitFor();
     assert(await page.locator('#criterion-description-0').count() === 0, 'published criteria are read-only until a new draft is created');
@@ -913,10 +924,17 @@ try {
     await page.getByText('Closed', { exact: true }).waitFor();
     assert(await close.count() === 0, 'Closed job still exposes the close action');
 
-    await page.getByRole('link', { name: 'Open public page' }).click();
-    await page.getByText('This job is closed', { exact: true }).waitFor();
-    assert(await page.getByRole('button', { name: 'Applications closed' }).isDisabled(), 'Closed public job should not accept applications');
-    assert(await page.getByRole('link', { name: 'Apply for this job' }).count() === 0, 'Closed public job still exposes an Apply link');
+    const [publicPage] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.getByRole('link', { name: 'Open public page' }).click(),
+    ]);
+    try {
+      await publicPage.getByText('This job is closed', { exact: true }).waitFor();
+      assert(await publicPage.getByRole('button', { name: 'Applications closed' }).isDisabled(), 'Closed public job should not accept applications');
+      assert(await publicPage.getByRole('link', { name: 'Apply for this job' }).count() === 0, 'Closed public job still exposes an Apply link');
+    } finally {
+      await publicPage.close();
+    }
     await spaGo('/jobs');
     const row = page.getByRole('row').filter({ hasText: 'Software Engineer (Frontend)' });
     await row.getByText('Closed', { exact: true }).waitFor();
@@ -1381,6 +1399,29 @@ try {
     await page.getByRole('dialog').getByRole('button', { name: 'Discard draft', exact: true }).click();
     await versions.getByText('No draft in progress', { exact: true }).waitFor();
     assert(await activeRubric.innerText() === activeCriteria, 'discarding the draft must preserve the active rubric');
+  });
+
+  await check('product rubric: v1 remains readable with v2 active and draft v3 in progress', async () => {
+    await productLogin();
+    await spaGo('/jobs/JOB-UIX/rubric');
+    const v1 = page.getByRole('table', { name: 'Active rubric version 1' });
+    const originalCriteria = await v1.locator('tbody').innerText();
+    const createDraft = page.getByRole('button', { name: 'Create rubric draft' });
+    await createDraft.click();
+    await page.getByRole('heading', { name: 'Edit rubric draft (v2)' }).waitFor();
+    await page.locator('#criterion-description-0').fill('New approved criterion');
+    await page.getByRole('button', { name: 'Save rubric draft' }).click();
+    await page.getByRole('button', { name: 'Approve & apply v2', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Approve & apply v2', exact: true }).click();
+    const v2 = page.getByRole('table', { name: 'Active rubric version 2' });
+    await v2.getByText('New approved criterion').waitFor();
+    await createDraft.click();
+    await page.getByRole('heading', { name: 'Edit rubric draft (v3)' }).waitFor();
+    const history = page.getByRole('region', { name: 'Version history' });
+    await history.locator('summary').filter({ hasText: /v1.*Approved/ }).click();
+    const archived = history.getByRole('table', { name: 'Archived rubric version 1' });
+    assert(await archived.locator('tbody').innerText() === originalCriteria, 'v1 criteria and weights must be preserved');
+    assert(await v2.isVisible(), 'v2 must stay active while v3 is a draft');
   });
 
   await check('product rubric: Closed jobs display read-only criteria without a save action', async () => {
@@ -2047,9 +2088,9 @@ try {
     await spaGo('/applicants/APP-DEMO-001');
     await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
     await matching.getByText('0%', { exact: true }).waitFor();
-    await matching.getByText('Completed', { exact: true }).waitFor();
+    await matching.getByText(/^Completed · Rubric v/).waitFor();
     await page.getByText('Synthetic answer about frontend experience.').first().waitFor();
-    await page.getByRole('link', { name: 'Update status' }).waitFor();
+    await page.getByRole('group', { name: 'Application status' }).waitFor();
     await page.getByRole('link', { name: 'Internal notes' }).waitFor();
     await page.getByRole('link', { name: 'Human scorecard' }).waitFor();
     await spaGo('/applicants/APP-DEMO-003');
@@ -2071,7 +2112,11 @@ try {
     assert(await criteria.count() === 0, 'Failed should not show criterion evidence');
     await spaGo('/applicants/APP-DEMO-005');
     await page.getByText('Job: Closed', { exact: true }).waitFor();
-    assert(await page.getByRole('link', { name: 'Update status' }).count() === 0, 'terminal application exposes a status action');
+    const terminalOptions = page.getByRole('group', { name: 'Application status' }).getByRole('button');
+    assert(await terminalOptions.count() === 5, 'terminal application must show the five statuses');
+    for (const option of await terminalOptions.all()) {
+      assert(await option.isDisabled(), 'terminal application exposes an enabled transition');
+    }
     await spaGo('/applicants/does-not-exist');
     await page.getByRole('heading', { name: 'Applicant not found' }).waitFor();
   });
@@ -2080,19 +2125,23 @@ try {
     await productLogin();
     await spaGo('/applicants/APP-DEMO-002');
     await page.getByText('No status changes yet.').waitFor();
-    await page.getByRole('link', { name: 'Update status' }).click();
-    await page.getByRole('radio', { name: 'Under Review' }).check();
-    assert(await page.getByRole('radio').count() === 2, 'status choices must match the allowed transitions');
+    const statuses = page.getByRole('group', { name: 'Application status' });
+    assert(await statuses.getByRole('button').count() === 5, 'all five statuses must be visible');
+    const applied = statuses.getByRole('button', { name: 'Applied', exact: true });
+    assert(await applied.getAttribute('aria-current') === 'step' && await applied.isDisabled(), 'Applied must be marked as the current status');
+    assert(await statuses.getByRole('button', { name: 'Shortlisted' }).isDisabled(), 'Applied cannot skip review');
+    assert(await statuses.getByRole('button', { name: 'Hired' }).isDisabled(), 'Applied cannot skip to Hired');
+    assert(await statuses.getByRole('button', { name: 'Rejected' }).isEnabled(), 'Applied can be rejected');
     await setApplicantMockHooks(page);
-    const updateButton = page.getByRole('button', { name: 'Update status', exact: true });
+    const underReview = statuses.getByRole('button', { name: 'Under Review' });
     const dialog = page.getByRole('dialog');
-    await updateButton.click();
+    await underReview.click();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await dialog.waitFor({ state: 'hidden' });
     await page.getByText('No status changes yet.').waitFor();
     assert(await page.evaluate(() => !window.__MINITA_APPLICANT_MOCK_CALLS__.updateStatus), 'Cancel called the status API');
     await page.getByText('Current status: Applied. Choose a new status.').waitFor();
-    await updateButton.click();
+    await underReview.click();
     await dialog.getByRole('button', { name: 'Confirm change' }).click();
     await page.getByText('Status updated to Under Review.').waitFor();
     await page.getByText('Applied → Under Review', { exact: true }).waitFor();
@@ -2118,9 +2167,9 @@ try {
     await spaGo('/applicants/APP-DEMO-001');
     await page.getByRole('heading', { name: 'Status history' }).waitFor();
     await page.getByText('No status changes yet.').waitFor();
-    assert(await page.getByRole('link', { name: 'Update status' }).count() === 0, 'Hiring Manager has a status action');
+    assert(await page.getByRole('group', { name: 'Application status' }).count() === 0, 'Hiring Manager has a status action');
     await spaGo('/applicants/APP-DEMO-001/status');
-    await page.getByRole('heading', { name: 'Access denied', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Page not found', exact: true }).waitFor();
   });
 
   await check('applicant detail: Hiring Manager is forbidden from unassigned or non-Shortlisted applicants', async () => {
@@ -2247,15 +2296,20 @@ try {
     await productLogin();
     await spaGo('/applicants/APP-DEMO-001');
     await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
-    await page.getByRole('button', { name: 'View CV' }).click();
-    await page.getByTitle('CV preview for Taylor Example').waitFor();
+    const viewCv = page.getByRole('button', { name: 'View CV' });
+    await viewCv.click();
+    const preview = page.getByRole('dialog', { name: 'CV preview for Taylor Example' });
+    await preview.getByTitle('CV preview for Taylor Example').waitFor();
     const downloadPromise = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Download CV' }).click();
+    await preview.getByRole('button', { name: 'Download CV' }).click();
     const download = await downloadPromise;
     assert(download.suggestedFilename().endsWith('.pdf'), 'download must use a safe PDF filename');
     await page.evaluate(() => { window.__MINITA_APPLICANT_MOCK_FAILURES__ = { cv: { status: 404, body: { code: 'CV_NOT_FOUND', message: 'Synthetic CV missing.' } } }; });
-    await page.getByRole('button', { name: 'Download CV' }).click();
-    await page.getByText('Synthetic CV missing.').waitFor();
+    await preview.getByRole('button', { name: 'Download CV' }).click();
+    await preview.getByText('Synthetic CV missing.').waitFor();
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'hidden' });
+    assert(await viewCv.evaluate((button) => button === document.activeElement), 'closing CV preview must restore focus');
   });
 
   await check('applicant API: real mode verifies filters, matching states, staff scope, private CV, pending reviews and status refresh through interception', async () => {
@@ -2419,6 +2473,7 @@ try {
     assert(downloadedPdf.subarray(0, 5).toString() === '%PDF-', 'browser download did not contain the intercepted PDF bytes');
     assert(captured.cv.length === 2 && new URL(captured.cv[1].url).searchParams.get('download') === 'true', 'expected the download=true CV request');
     assert(captured.cv[1].headers.cookie?.includes('minita_session=synthetic-session-cookie'), 'download request must use the server session cookie');
+    await realPage.getByRole('dialog', { name: 'CV preview for Alex Contract' }).getByRole('button', { name: 'Close' }).click();
     await realPage.getByRole('link', { name: 'Internal notes' }).click();
     await realPage.getByText('Internal notes unavailable', { exact: true }).waitFor();
     assert(await realPage.getByRole('button', { name: 'Add note' }).count() === 0, 'real mode exposes a note form before its API is ready');
@@ -2459,14 +2514,13 @@ try {
         allowedTransitions = ['Under Review', 'Rejected'];
         statusHistory = [];
         await realPage.bringToFront();
-        await realPage.goto(`${realBaseUrl}/applicants/APP-REAL-1/status`, { waitUntil: 'commit' });
+        await realPage.goto(`${realBaseUrl}/applicants/APP-REAL-1`, { waitUntil: 'commit' });
         await realPage.getByText('No status changes yet.').waitFor();
-        const selected = realPage.getByRole('radio', { name: selection, exact: true });
-        const statusAction = realPage.getByRole('button', { name: 'Update status', exact: true });
+        const statuses = realPage.getByRole('group', { name: 'Application status' });
+        const selected = statuses.getByRole('button', { name: selection, exact: true });
         const dialog = realPage.getByRole('dialog', { name: `Change status to ${selection}?` });
         const confirm = dialog.getByRole('button', { name: 'Confirm change' });
-        await selected.check();
-        await statusAction.click();
+        await selected.click();
         await dialog.waitFor();
         assert(captured.status.length === previousWrites, 'choosing a status and opening Confirm must not send a PATCH');
         await otherTab.bringToFront();
@@ -2487,7 +2541,6 @@ try {
           await realPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
           await detailReload;
           assert(await dialog.isVisible(), 'background refresh must keep the confirmation mounted');
-          assert(await realPage.locator(`input[name="new-status"][value="${selection}"]`).isChecked(), 'background refresh must retain the selected radio');
           assert(await confirm.isDisabled(), 'Confirm must be disabled until the latest detail is available');
           assert(captured.status.length === previousWrites, 'returning to the tab must not send a PATCH');
         } finally {
@@ -2501,7 +2554,6 @@ try {
 
         if (remainsAllowed) {
           await dialog.getByText(/from Under Review to Rejected/).waitFor();
-          assert(await realPage.locator('input[name="new-status"][value="Rejected"]').isChecked(), 'valid refreshed selection must stay checked');
           await confirm.click();
           await realPage.getByText('Under Review → Rejected', { exact: true }).waitFor();
           const { body, headers } = captured.status.at(-1);
@@ -2511,8 +2563,8 @@ try {
         } else {
           await dialog.waitFor({ state: 'hidden' });
           await realPage.getByRole('alert').filter({ hasText: 'Choose another status' }).waitFor();
-          assert(await realPage.locator('input[name="new-status"]:checked').count() === 0, 'invalid selection must clear without choosing a replacement');
-          assert(await statusAction.isDisabled(), 'a new selection is required after invalidation');
+          assert(await selected.isDisabled(), 'the invalidated transition must be disabled');
+          assert(await statuses.getByRole('button', { name: 'Shortlisted' }).isEnabled(), 'the new valid transition must be available');
           assert(captured.status.length === previousWrites, 'an invalidated transition must never send a PATCH');
         }
       }
@@ -2982,7 +3034,9 @@ try {
   await check('homepage: hero, features, steps and images render', async () => {
     await open('/');
     await page.getByRole('heading', { level: 1, name: /Recruiting for small teams/ }).waitFor();
-    await page.getByText('Interactive prototype · Sample data').first().waitFor();
+    const hero = page.getByRole('region', { name: /Recruiting for small teams/ });
+    assert(await hero.getByText('Interactive prototype · Sample data').count() === 0, 'expected no sample-data note in the hero');
+    assert(await hero.getByText(/Publish a job, review applications/).count() === 0, 'expected no description in the hero');
     assert((await page.locator('h2').count()) === 2, 'expected two section headings');
     assert((await page.locator('h3').count()) === 6, 'expected three feature blocks and three steps');
     await page.evaluate(async () => {
@@ -3000,10 +3054,51 @@ try {
     assert(images.every((image) => image.alt.length > 10), 'every homepage image needs descriptive alt text');
   });
 
-  await check('homepage: CTAs, anchors and sample-job link lead to the right routes', async () => {
+  await check('homepage: all three demo buttons open the same dialog and restore focus', async () => {
     await open('/');
-    await page.getByRole('link', { name: 'Explore demo' }).first().click();
-    await page.waitForURL('**/gallery');
+    const triggers = page.getByRole('button', { name: 'Explore demo', exact: true });
+    assert(await triggers.count() === 3, 'expected three demo buttons');
+    const dialog = page.getByRole('dialog', { name: 'Demo video' });
+    for (const [index, trigger] of (await triggers.all()).entries()) {
+      await trigger.click();
+      await dialog.getByText('Demo video coming soon.').waitFor();
+      assert(page.url() === `${baseUrl}/`, 'opening the demo must keep the homepage URL');
+      if (index === 0) await dialog.getByRole('button', { name: 'Close' }).click();
+      else await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      assert(await trigger.evaluate((element) => element === document.activeElement), 'expected focus on the demo button that opened the dialog');
+    }
+  });
+
+  await check('homepage: workspace CTA uses the protected dashboard for signed-out and signed-in staff', async () => {
+    for (const email of ['maya.chen@example.com', 'lena.fischer@example.com']) {
+      await open('/');
+      const workspace = page.getByRole('link', { name: 'Go to your workspace' });
+      assert(await workspace.getAttribute('href') === '/dashboard', 'workspace CTA must link to the dashboard');
+      await workspace.click();
+      await page.waitForURL('**/login');
+      await page.getByRole('heading', { name: 'Sign in to miniTA' }).waitFor();
+      await fillByLabel('Work email', email);
+      await fillByLabel('Password', 'secret-demo');
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await page.waitForURL('**/dashboard');
+      await page.getByRole('link', { name: 'miniTA home' }).click();
+      await workspace.click();
+      await page.waitForURL('**/dashboard');
+      await page.getByRole('heading', { name: /dashboard/i }).first().waitFor();
+    }
+  });
+
+  await check('homepage: removed gallery and unknown paths show page not found', async () => {
+    for (const path of ['/gallery', '/unknown-page']) {
+      await open(path);
+      await page.getByRole('heading', { name: 'Page not found' }).waitFor();
+      await page.getByRole('link', { name: 'Back to homepage' }).click();
+      await page.waitForURL(`${baseUrl}/`);
+    }
+  });
+
+  await check('homepage: sign-in, anchors and sample-job link lead to the right routes', async () => {
     await open('/');
     await page.getByRole('link', { name: 'Sign in', exact: true }).first().click();
     await page.waitForURL('**/login');
@@ -3012,7 +3107,7 @@ try {
     await page.waitForURL('**/public/jobs/backend-engineer-2026');
     await page.getByRole('heading', { name: 'Software Engineer (Backend)' }).waitFor();
     await open('/');
-    await page.getByRole('link', { name: 'See how it works' }).click();
+    await page.getByRole('link', { name: 'How it works', exact: true }).click();
     assert(await page.evaluate(() => location.hash === '#how-it-works'), 'anchor did not update the hash');
     assert(await page.locator('#how-it-works').isVisible(), 'anchor target is not visible');
   });
@@ -3028,6 +3123,13 @@ try {
     assert(overflow <= 1, `homepage overflows by ${overflow}px at 390px`);
     const signInBox = await mobilePage.getByRole('link', { name: 'Sign in', exact: true }).first().boundingBox();
     assert(signInBox && signInBox.x + signInBox.width <= 390, 'Sign in leaves the viewport');
+    await mobilePage.getByRole('button', { name: 'Explore demo' }).first().click();
+    const dialog = mobilePage.getByRole('dialog', { name: 'Demo video' });
+    const placeholder = await dialog.getByText('Demo video coming soon.').boundingBox();
+    assert(placeholder && placeholder.x >= 0 && placeholder.x + placeholder.width <= 390, 'video placeholder leaves the viewport');
+    assert(Math.abs(placeholder.width / placeholder.height - 16 / 9) < 0.02, 'video placeholder must be 16:9');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.waitFor({ state: 'hidden' });
     await mobile.close();
   });
 

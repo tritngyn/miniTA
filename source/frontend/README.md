@@ -13,7 +13,7 @@ Node 20+ and npm. Nothing else; the Geist Sans woff2 files are committed under `
 
 ```bash
 npm install
-npm run dev          # http://localhost:5173  (redirects to /gallery)
+npm run dev          # http://localhost:5173
 ```
 
 ## Commands
@@ -102,10 +102,9 @@ documented job `PATCH` field. Published and Closed rubrics are read-only in the 
 the explicit mock API rejects their mutations with `409`. No rubric publishing workflow is part
 of this frontend milestone.
 
-The legacy gallery rubric fixture has group weights, including a “Screening responses” scoring
-group that is not part of the backend criterion contract. Gallery data remains unchanged. Product
-mock jobs expose independent, contract-shaped rubric instances and do not share mutable gallery
-rubric records. Real API mode uses only the documented endpoints and never falls back to mocks.
+The prototype rubric fixture has group weights, including a “Screening responses” scoring
+group outside the backend criterion contract. Product mock jobs keep their contract-shaped
+rubrics separate from prototype rubric records. Real API mode uses the documented endpoints.
 
 Product job publication uses `POST /api/jobs/{jobId}/publish` and requires a Draft job, nonblank
 title/description, and an Approved rubric whose positive weights total exactly 100%. A repeated
@@ -141,7 +140,7 @@ safe filename for downloads, and handles JSON denial/missing-file errors. Sessio
 session recheck; stale inbox/detail data is refreshed when the protected page becomes visible again.
 Hiring Managers see only their currently assigned jobs' Shortlisted applications; the backend
 rechecks scope on each list, detail, and CV request. Synthetic applicant data and CVs stay isolated
-from the gallery fixtures.
+from the prototype fixtures.
 
 The review client lives in `src/api/applicantReviewApi.ts`; this leaves `src/api/applications.ts`
 available for the separate anonymous Candidate submission client from #16. That separation avoids
@@ -154,8 +153,8 @@ results.
 Matching-score sorting remains unavailable in real mode; the existing score-sort affordance is
 mock-only and the real scoring UI is deferred to PR-12. Notes and scorecard editing are separate API milestones.
 
-PR-10 uses Applicant Review API Contract v4 at backend commit `c795b68`. Product SCR-20 at
-`/applicants/:applicationId/status` uses the transitions returned by Applicant Detail. Confirm sends
+Recruiters update official status on `/applicants/:applicationId`. The status row shows all five
+statuses and enables the transitions returned by Applicant Detail. Confirm sends
 `PATCH /api/applications/{applicationId}/status` with the expected status and the session CSRF token.
 Applicant Detail reads `GET /api/applications/{applicationId}/status-history` in the current staff
 scope. Success and HTTP 409 trigger fresh reads, and opening the inbox fetches the current list.
@@ -187,7 +186,6 @@ The browser checks cover these scenarios and retry after a mock load failure.
 | Route | Screen | Scenarios |
 | --- | --- | --- |
 | `/` | Public homepage (supplementary, no Screen ID) | — |
-| `/gallery` | Review gallery (never captured) | — |
 | `/screens/SCR-01` | Login | `?state=loading` |
 | `/screens/SCR-02` | Login error | — |
 | `/screens/SCR-03` | Access denied | — |
@@ -214,9 +212,10 @@ The browser checks cover these scenarios and retry after a mock load failure.
 Screen IDs and image basenames are frozen. Extra states are query parameters on the same
 screen, never new IDs. `SCR-09` and `SCR-13` reuse the SCR-08 and SCR-12 components.
 
-The homepage is a marketing surface, not a business screen: it introduces who miniTA is for,
-shows five cropped screenshots of the prototype and links to `/gallery`, SCR-01 and SCR-22.
-It is not part of the 28-image set and has no entry in `screen-manifest.json`.
+The homepage introduces who miniTA is for and shows five cropped prototype screenshots.
+`Explore demo` opens the video dialog, which currently shows a placeholder.
+`Go to your workspace` links to `/dashboard` and prompts for sign-in when needed.
+The homepage has no entry in `screen-manifest.json`.
 
 ## Screenshots
 
@@ -235,16 +234,15 @@ in `redesigned/docs/{screenshot,evidence}-run.json`.
 
 ## Review workflow
 
-1. `npm run dev`, open `/gallery`.
-2. Pick a screen or scenario; use `Reset demo data` after trying actions (the fixture is shared
-   by every screen and lives only in memory).
+1. Run `npm run dev` and open a screen or scenario from the table above.
+2. Reload the page to reset the shared in-memory fixture after trying actions.
 3. `npm run check:manifest`, `npm run a11y`, `npm run test:flows` to refresh evidence.
 4. `npm run shoot` and `node scripts/screenshot.mjs --evidence` for images.
 
 ## Structure
 
 ```
-screen-manifest.json        single source for gallery, capture and completeness
+screen-manifest.json        single source for screenshot capture and completeness
 src/theme.ts                tokens, MUI theme, status palette
 src/data/fixtures.ts        shared demo data, fixed clock, magic links, AI draft
 src/data/store.tsx          in-memory store, reset, job/rubric/application actions
@@ -254,7 +252,6 @@ src/screens/auth/           SCR-01, SCR-02, SCR-03
 src/screens/hr/             jobs, rubric, applicant, notes, scorecard, status, dashboard
 src/screens/candidate/      application, submitted, status portal, link, public job
 src/screens/public/         homepage (Persuade surface, local CSS)
-src/gallery/                review-only gallery
 scripts/                    screenshots, homepage shots, manifest check, accessibility, flow checks
 public/homepage/            cropped homepage images derived from the standard screenshots
 PRODUCT.md, DESIGN.md       product truth and design system decisions
@@ -265,5 +262,4 @@ PRODUCT.md, DESIGN.md       product truth and design system decisions
 No backend, auth, database, email, AI or PDF processing. File choice is validated in the
 browser and only its name is kept. Role gating, magic-link validation and status permissions
 are rendered, not enforced. Open issues (PDF scan, email recovery, Hiring Manager rights,
-matching basis, scorecard scale, status transitions) are listed in `PRODUCT.md` and on the
-gallery page.
+matching basis, scorecard scale, status transitions) are listed in `PRODUCT.md`.

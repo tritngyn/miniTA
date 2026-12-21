@@ -4,6 +4,9 @@ import Button from '@mui/material/Button';
 import Radio from '@mui/material/Radio';
 import RadioGroup from '@mui/material/RadioGroup';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import Box from '@mui/material/Box';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import { ApplicantHeader } from '../../components/ApplicantHeader';
 import { Section } from '../../components/PageHeader';
 import { Surface } from '../../components/Surface';
@@ -31,7 +34,6 @@ export function ApplicantStatusForm({ applicant, canUpdateStatus, busy, refreshi
   onConfirm: (status: ApplicationStatus) => Promise<boolean | undefined>;
 }) {
   const [selected, setSelected] = useState<ApplicationStatus | ''>('');
-  const [dialogOpen, setDialogOpen] = useState(false);
   const [selectionInvalidated, setSelectionInvalidated] = useState(false);
   const allowedTransitions = canUpdateStatus ? applicant.permissions.allowedTransitions : [];
   const canConfirm = selected !== '' && allowedTransitions.includes(selected);
@@ -40,54 +42,62 @@ export function ApplicantStatusForm({ applicant, canUpdateStatus, busy, refreshi
   useEffect(() => {
     if (selected && !canConfirm) {
       setSelected('');
-      setDialogOpen(false);
       setSelectionInvalidated(true);
     }
   }, [selected, canConfirm]);
 
   return (
-    <Section title="Official status" description={`Current status: ${applicant.status}. Choose a new status.`} id="new-status">
+    <Section title="Official status" description={`Current status: ${applicant.status}. ${allowedTransitions.length ? 'Choose a new status.' : 'No further status changes are available.'}`} id="new-status">
       {selectionInvalidated ? (
         <Callout variant="warning" role="alert" title="Choose another status">
           The selected transition is no longer available.
         </Callout>
       ) : null}
-      {canUpdateStatus ? <Surface>
-        <RadioGroup
-          aria-label="New application status"
-          aria-invalid={fieldError ? true : undefined}
-          aria-describedby={fieldError ? 'new-status-error' : undefined}
-          name="new-status"
-          value={selected}
-          onChange={(_, value) => {
-            setSelectionInvalidated(false);
-            setSelected(value as ApplicationStatus);
-          }}
-        >
-          {allowedTransitions.map((status) => (
-            <FormControlLabel key={status} value={status} disabled={busy} control={<Radio size="small" />} label={status} />
-          ))}
-        </RadioGroup>
+      <Surface>
+        <Box sx={{ overflowX: 'auto', p: 0.5 }}>
+          <ToggleButtonGroup
+            exclusive
+            color="primary"
+            value={applicant.status}
+            aria-label="Application status"
+            aria-describedby={fieldError ? 'new-status-error' : undefined}
+            onChange={(_, value: ApplicationStatus | null) => {
+              if (value && !blocked && allowedTransitions.includes(value)) {
+                setSelectionInvalidated(false);
+                setSelected(value);
+              }
+            }}
+          >
+            {OPTIONS.map(({ value }) => (
+              <ToggleButton
+                key={value}
+                value={value}
+                disabled={blocked || !allowedTransitions.includes(value)}
+                aria-current={value === applicant.status ? 'step' : undefined}
+                sx={{
+                  whiteSpace: 'nowrap',
+                  '&.Mui-selected.Mui-disabled': { color: tokens.accent, backgroundColor: tokens.accentSoft },
+                }}
+              >
+                {value}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        </Box>
         {fieldError ? <p id="new-status-error" style={{ color: tokens.danger }}>{fieldError}</p> : null}
-        <Button sx={{ mt: 2 }} variant="contained" disabled={!canConfirm || blocked} onClick={() => setDialogOpen(true)}>
-          {busy ? 'Updating status…' : 'Update status'}
-        </Button>
-      </Surface> : (
-        <Callout variant="info" title="Status update unavailable">There are no available status changes for this application.</Callout>
-      )}
+      </Surface>
       <ConfirmDialog
-        open={dialogOpen && canConfirm}
+        open={canConfirm}
         title={`Change status to ${selected}?`}
         description={`Change ${applicant.fullName}’s official status from ${applicant.status} to ${selected}?`}
         confirmLabel="Confirm change"
         confirmDisabled={!canConfirm || blocked}
         cancelDisabled={busy}
-        onClose={() => { if (!busy) setDialogOpen(false); }}
+        onClose={() => { if (!busy) setSelected(''); }}
         onConfirm={() => {
           if (!canConfirm || blocked) return;
           void onConfirm(selected).then((saved) => {
-            if (saved !== undefined) setDialogOpen(false);
-            if (saved) setSelected('');
+            if (saved !== undefined) setSelected('');
           });
         }}
       />

@@ -129,14 +129,6 @@
   text-wrap: balance;
 }
 
-.home-hero-copy p {
-  margin: 20px 0 0;
-  font-size: 18px;
-  line-height: 1.6;
-  color: var(--minita-on-navy-muted);
-  max-width: 54ch;
-}
-
 .home-actions {
   display: flex;
   flex-wrap: wrap;
@@ -154,24 +146,6 @@
 .home-hero .MuiButton-outlined:hover {
   background: rgba(248, 250, 252, 0.1);
   border-color: var(--minita-on-navy);
-}
-
-.home-note {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 18px 0 0;
-  font-size: 12.5px;
-  color: var(--minita-on-navy-muted);
-}
-
-.home-note::before {
-  content: '';
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--minita-teal);
 }
 
 .home-figure {
@@ -383,15 +357,33 @@
   font-size: 14px;
 }
 
-.home-footer nav a {
+.home-footer nav :is(a, button) {
   color: var(--minita-on-navy);
   text-decoration: none;
 }
 
-.home-footer nav a:hover {
-  color: var(--minita-on-navy);
+.home-footer nav button {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.home-footer nav :is(a, button):hover {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.home-demo-media {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--minita-navy);
+  color: var(--minita-on-navy);
+  text-align: center;
 }
 
 #features,
@@ -463,10 +455,6 @@
 
   .home-hero h1 {
     font-size: clamp(32px, 9vw, 40px);
-  }
-
-  .home-hero-copy p {
-    font-size: 16.5px;
   }
 
   .home-duo {

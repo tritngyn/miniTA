@@ -116,6 +116,35 @@ function mapCriteriaToDraft(source: (RubricCriterionInput | RubricResponse['crit
   }));
 }
 
+function RubricCriteriaTable({ rubric, label }: { rubric: RubricResponse; label: string }) {
+  return (
+    <TableContainer sx={{ background: tokens.surface, border: `1px solid ${tokens.border}`, borderRadius: '10px' }}>
+      <Table size="small" aria-label={label}>
+        <TableHead>
+          <TableRow>
+            <TableCell>Criterion</TableCell>
+            <TableCell>Type</TableCell>
+            <TableCell align="right">Weight</TableCell>
+            <TableCell align="right">Min months</TableCell>
+            <TableCell>Aliases</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rubric.criteria.map((criterion) => (
+            <TableRow key={criterion.id}>
+              <TableCell sx={{ fontWeight: 500 }}>{criterion.name}</TableCell>
+              <TableCell>{CRITERION_TYPE_LABELS[criterion.criterionType]}</TableCell>
+              <TableCell align="right" className="tabular">{criterion.weight}%</TableCell>
+              <TableCell align="right" className="tabular">{criterion.minMonths ?? '—'}</TableCell>
+              <TableCell>{criterion.aliases?.join(', ') || '—'}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </TableContainer>
+  );
+}
+
 function ActiveRubricSummary({ rubric }: { rubric: RubricResponse }) {
   return (
     <Section
@@ -127,30 +156,31 @@ function ActiveRubricSummary({ rubric }: { rubric: RubricResponse }) {
       }
       id="active-rubric-summary"
     >
-      <TableContainer sx={{ background: tokens.surface, border: `1px solid ${tokens.border}`, borderRadius: '10px' }}>
-        <Table size="small" aria-label={`Active rubric version ${rubric.versionNumber}`}>
-          <TableHead>
-            <TableRow>
-              <TableCell>Criterion</TableCell>
-              <TableCell>Type</TableCell>
-              <TableCell align="right">Weight</TableCell>
-              <TableCell align="right">Min months</TableCell>
-              <TableCell>Aliases</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {rubric.criteria.map((criterion) => (
-              <TableRow key={criterion.id}>
-                <TableCell sx={{ fontWeight: 500 }}>{criterion.name}</TableCell>
-                <TableCell>{CRITERION_TYPE_LABELS[criterion.criterionType]}</TableCell>
-                <TableCell align="right" className="tabular">{criterion.weight}%</TableCell>
-                <TableCell align="right" className="tabular">{criterion.minMonths ?? '—'}</TableCell>
-                <TableCell>{(criterion.aliases ?? []).length ? criterion.aliases!.join(', ') : '—'}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+      <RubricCriteriaTable rubric={rubric} label={`Active rubric version ${rubric.versionNumber}`} />
+    </Section>
+  );
+}
+
+function RubricVersionHistory({ versions }: { versions: RubricResponse[] }) {
+  return (
+    <Section title="Version history" id="rubric-version-history">
+      <Surface>
+        {versions.map((rubric) => (
+          <Box component="details" key={rubric.id} sx={{ '& + &': { mt: 1.5 } }}>
+            <Box component="summary" sx={{ cursor: 'pointer', py: 0.5, fontWeight: 600 }}>
+              {`v${rubric.versionNumber}`}
+              {rubric.approvedAt ? (
+                <Box component="time" dateTime={rubric.approvedAt} sx={{ ml: 1.5, color: tokens.textSecondary, fontWeight: 400 }}>
+                  Approved {formatDate(rubric.approvedAt)}
+                </Box>
+              ) : null}
+            </Box>
+            <Box sx={{ mt: 1 }}>
+              <RubricCriteriaTable rubric={rubric} label={`Archived rubric version ${rubric.versionNumber}`} />
+            </Box>
+          </Box>
+        ))}
+      </Surface>
     </Section>
   );
 }
@@ -381,7 +411,7 @@ export function ProductRubricBuilder({
       hydrateJob(updated);
       setNotice(
         updated.draftRubric
-          ? `Draft v${updated.draftRubric.versionNumber} created from v${updated.rubric?.versionNumber ?? 1}. Your job remains Published and live applications keep using v${updated.rubric?.versionNumber ?? 1} until you approve.`
+          ? `Draft v${updated.draftRubric.versionNumber} created from v${updated.rubric?.versionNumber ?? 1}. New applications keep using v${updated.rubric?.versionNumber ?? 1} until you approve.`
           : 'Draft ready for editing.',
       );
     } catch (cause) {
@@ -826,6 +856,8 @@ export function ProductRubricBuilder({
           </Box>
         </Surface>
       </Section>
+
+      {job.rubricHistory?.length ? <RubricVersionHistory versions={job.rubricHistory} /> : null}
 
       {API_MODE === 'real' && canEditCriteria && !aiCriteria ? (
         <Box sx={{ mb: 2 }}>
@@ -1308,7 +1340,7 @@ export function ProductRubricBuilder({
       <ConfirmDialog
         open={approveDialogOpen}
         title={`Approve and apply rubric v${publishedDraft?.versionNumber ?? ''}?`}
-        description={`Future applications to “${job.title}” will use rubric v${publishedDraft?.versionNumber ?? ''}. Existing applications and pending matching tasks keep their original rubric version (v${job.rubric?.versionNumber ?? 1}).`}
+        description={`Future applications to “${job.title}” will use rubric v${publishedDraft?.versionNumber ?? ''}. Existing applications and pending matching tasks keep their original rubric version.`}
         confirmLabel={approving ? 'Approving…' : `Approve & apply v${publishedDraft?.versionNumber ?? ''}`}
         confirmDisabled={approving}
         cancelDisabled={approving}

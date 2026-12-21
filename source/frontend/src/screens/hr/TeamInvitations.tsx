@@ -221,7 +221,7 @@ export function TeamInvitations() {
                 type="submit"
                 variant="contained"
                 disabled={creating}
-                sx={{ mt: { md: '26px' }, height: 42 }}
+                sx={{ minHeight: 46 }}
               >
                 {creating ? 'Creating…' : 'Create invite link'}
               </Button>

@@ -113,9 +113,7 @@ def _require_published_job_for_rubric_draft(job: Job) -> None:
         )
 
 
-def _serialize_rubric(rubric: Rubric | None) -> RubricOut | None:
-    if rubric is None:
-        return None
+def _serialize_rubric(rubric: Rubric) -> RubricOut:
     return RubricOut(
         id=rubric.id,
         version_number=rubric.version_number,
@@ -182,7 +180,9 @@ def _manager_out(user: StaffUser) -> AssignedManagerOut:
     return AssignedManagerOut(id=user.id, name=user.full_name, email=user.email)
 
 
-def _serialize_job(db: Session, job: Job) -> JobDetailOut:
+def _serialize_job(
+    db: Session, job: Job, *, include_rubric_history: bool = True
+) -> JobDetailOut:
     hm_rows = db.scalars(
         select(StaffUser)
         .join(JobAssignment, JobAssignment.hiring_manager_id == StaffUser.id)
@@ -220,8 +220,13 @@ def _serialize_job(db: Session, job: Job) -> JobDetailOut:
             )
             for q in job.screening_questions
         ],
-        rubric=_serialize_rubric(primary_rubric),
-        draft_rubric=_serialize_rubric(draft_rubric),
+        rubric=_serialize_rubric(primary_rubric) if primary_rubric is not None else None,
+        draft_rubric=_serialize_rubric(draft_rubric) if draft_rubric is not None else None,
+        rubric_history=[
+            _serialize_rubric(rubric)
+            for rubric in reversed(job.rubrics)
+            if rubric.status == "Approved" and rubric is not primary_rubric
+        ] if include_rubric_history else [],
     )
 
 
@@ -247,7 +252,7 @@ def list_jobs(
             JobAssignment.hiring_manager_id == auth.user.id
         )
     jobs = db.scalars(stmt).all()
-    return [_serialize_job(db, job) for job in jobs]
+    return [_serialize_job(db, job, include_rubric_history=False) for job in jobs]
 
 
 @router.post("", response_model=JobDetailOut, status_code=status.HTTP_201_CREATED)

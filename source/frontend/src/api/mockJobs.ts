@@ -90,9 +90,43 @@ function fixtureJob(jobId: string): JobResponse {
   };
 }
 
-let records = fixtureJobs.map((job) => fixtureJob(job.id));
-let assignmentHistory = new Map<string, JobAssignmentHistoryEntry[]>();
-let nextId = 1;
+const mockJobsStorageKey = 'minita:mock-jobs:v1';
+
+interface MockJobsState {
+  records: JobResponse[];
+  assignmentHistory: [string, JobAssignmentHistoryEntry[]][];
+  nextId: number;
+}
+
+function readMockJobsState(): MockJobsState | null {
+  try {
+    const stored = window.localStorage.getItem(mockJobsStorageKey);
+    return stored ? JSON.parse(stored) : null;
+  } catch {
+    return null;
+  }
+}
+
+const storedState = readMockJobsState();
+let records = storedState?.records ?? fixtureJobs.map((job) => fixtureJob(job.id));
+let assignmentHistory = new Map(storedState?.assignmentHistory);
+let nextId = storedState?.nextId ?? 1;
+
+function persistMockJobs() {
+  try {
+    const state: MockJobsState = { records, assignmentHistory: [...assignmentHistory], nextId };
+    window.localStorage.setItem(mockJobsStorageKey, JSON.stringify(state));
+  } catch {
+    // In-memory mock data remains available when browser storage is unavailable.
+  }
+}
+
+function saveJob(job: JobResponse) {
+  const index = records.findIndex((record) => record.id === job.id);
+  if (index === -1) records.unshift(job);
+  else records[index] = job;
+  persistMockJobs();
+}
 
 export function isMockJobAssignedTo(jobId: string, staffId: string) {
   const job = records.find((item) => item.id === jobId);
@@ -158,7 +192,7 @@ export const mockJobsApi = {
     if (conflict) {
       delete window.__MINITA_MOCK_PUBLISH_CONFLICT__;
       current = updatedCopy({ ...current, ...conflict });
-      records = records.map((job) => job.id === jobId ? current : job);
+      saveJob(current);
       if (current.status === 'Draft') {
         throw new ApiError(409, { code: 'CONFLICT', message: 'The job changed while publishing.' });
       }
@@ -178,7 +212,7 @@ export const mockJobsApi = {
     }
     const publishedAt = new Date().toISOString();
     const updated = updatedCopy({ ...current, status: 'Published', publishedAt });
-    records = records.map((job) => job.id === jobId ? updated : job);
+    saveJob(updated);
     return { id: updated.id, slug: updated.slug, status: 'Published', publicUrl: `/jobs/${updated.slug}`, publishedAt };
   },
 
@@ -195,7 +229,7 @@ export const mockJobsApi = {
     }
 
     const closed = updatedCopy({ ...current, status: 'Closed' });
-    records = records.map((job) => job.id === jobId ? closed : job);
+    saveJob(closed);
     if (window.__MINITA_MOCK_CLOSE_CONFLICT__) {
       // Simulate another request closing this job first.
       delete window.__MINITA_MOCK_CLOSE_CONFLICT__;
@@ -251,7 +285,7 @@ export const mockJobsApi = {
       draftRubric: null,
       updatedAt: new Date().toISOString(),
     };
-    records = [job, ...records];
+    saveJob(job);
     return structuredClone(job);
   },
 
@@ -278,7 +312,7 @@ export const mockJobsApi = {
         })) }
         : {}),
     });
-    records = records.map((job) => job.id === jobId ? updated : job);
+    saveJob(updated);
     return structuredClone(updated);
   },
 
@@ -318,7 +352,7 @@ export const mockJobsApi = {
         })),
       },
     });
-    records = records.map((job) => job.id === jobId ? updated : job);
+    saveJob(updated);
     return structuredClone(updated);
   },
 
@@ -339,7 +373,7 @@ export const mockJobsApi = {
       ...current,
       rubric: { ...current.rubric, status: 'Approved', revision: current.rubric.revision + 1, approvedAt: new Date().toISOString() },
     });
-    records = records.map((job) => job.id === jobId ? updated : job);
+    saveJob(updated);
     return structuredClone(updated);
   },
 
@@ -363,7 +397,7 @@ export const mockJobsApi = {
       })),
     };
     const updated = updatedCopy({ ...current, draftRubric: draft });
-    records = records.map((job) => job.id === jobId ? updated : job);
+    saveJob(updated);
     return structuredClone(updated);
   },
 
@@ -391,7 +425,7 @@ export const mockJobsApi = {
         })),
       },
     });
-    records = records.map((job) => job.id === jobId ? updated : job);
+    saveJob(updated);
     return structuredClone(updated);
   },
 
@@ -410,7 +444,7 @@ export const mockJobsApi = {
       throw new ApiError(409, { code: 'RUBRIC_REVISION_CONFLICT', message: 'This rubric draft was modified by another request.' });
     }
     const updated = updatedCopy({ ...current, draftRubric: null });
-    records = records.map((job) => job.id === jobId ? updated : job);
+    saveJob(updated);
     return structuredClone(updated);
   },
 
@@ -431,8 +465,12 @@ export const mockJobsApi = {
       ...current,
       rubric: { ...current.draftRubric, status: 'Approved', revision: current.draftRubric.revision + 1, approvedAt: new Date().toISOString() },
       draftRubric: null,
+      rubricHistory: [
+        ...(current.rubric?.status === 'Approved' ? [current.rubric] : []),
+        ...(current.rubricHistory ?? []),
+      ],
     });
-    records = records.map((job) => job.id === jobId ? updated : job);
+    saveJob(updated);
     return structuredClone(updated);
   },
 
@@ -464,7 +502,7 @@ export const mockJobsApi = {
       assignmentHistory.set(jobId, [...(assignmentHistory.get(jobId) ?? []), historyEntry]);
     }
     const updated = updatedCopy({ ...current, assignedManagers: nextManagers });
-    records = records.map((job) => job.id === jobId ? updated : job);
+    saveJob(updated);
     return structuredClone(updated);
   },
 
@@ -481,5 +519,6 @@ export const mockJobsApi = {
     records = fixtureJobs.map((job) => fixtureJob(job.id));
     assignmentHistory = new Map();
     nextId = 1;
+    persistMockJobs();
   },
 };

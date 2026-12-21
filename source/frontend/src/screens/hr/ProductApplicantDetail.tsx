@@ -2,6 +2,11 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link as RouterLink, useParams } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import { API_MODE } from '../../api/config';
 import { ApiError } from '../../api/client';
@@ -212,22 +217,20 @@ function ApplicantStatusHistory({ items, error, onRetry }: {
 
 type StatusFeedback = { status: ApplicationStatus } | { error: unknown };
 
-export function ProductApplicantDetail({ editStatus = false, review }: { editStatus?: boolean; review?: ApplicantReviewPanel }) {
+export function ProductApplicantDetail({ review }: { review?: ApplicantReviewPanel }) {
   const { applicationId } = useParams<{ applicationId: string }>();
   const { user } = useAuth();
   return (
     <ApplicantDetailContent
-      key={JSON.stringify([applicationId, user?.id, user?.role, editStatus, review])}
+      key={JSON.stringify([applicationId, user?.id, user?.role, review])}
       applicationId={applicationId}
-      editStatus={editStatus}
       review={review}
     />
   );
 }
 
-function ApplicantDetailContent({ applicationId, editStatus, review }: {
+function ApplicantDetailContent({ applicationId, review }: {
   applicationId?: string;
-  editStatus: boolean;
   review?: ApplicantReviewPanel;
 }) {
   const { user, csrfToken, refreshSession } = useAuth();
@@ -246,6 +249,15 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
   const [cvError, setCvError] = useState<unknown>(null);
   const [cvPreviewUrl, setCvPreviewUrl] = useState<string | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+  const cvRequest = useRef<AbortController | null>(null);
+  const fullScreenCv = useMediaQuery('(max-width: 600px)');
+
+  const closeCvPreview = useCallback(() => {
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = null;
+    setCvPreviewUrl(null);
+    setCvError(null);
+  }, []);
 
   const refreshApplicant = useCallback(() => {
     if (refreshPending.current) return;
@@ -275,6 +287,7 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
     setLoadError(null);
     setHistoryError(null);
     setCvError(null);
+    setCvBusy(null);
     setCvPreviewUrl(null);
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current);
@@ -317,6 +330,8 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
     return () => {
       active = false;
       controller.abort();
+      cvRequest.current?.abort();
+      cvRequest.current = null;
       if (previewUrlRef.current) {
         URL.revokeObjectURL(previewUrlRef.current);
         previewUrlRef.current = null;
@@ -360,11 +375,17 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
   };
 
   const requestCv = async (mode: 'view' | 'download') => {
-    if (!applicationId || !applicant?.permissions.canViewCv || cvBusy) return;
+    if (!applicationId || !applicant?.permissions.canViewCv || refreshPending.current || cvRequest.current) return;
+    const controller = new AbortController();
+    cvRequest.current = controller;
     setCvBusy(mode);
     setCvError(null);
     try {
-      const result = await applicantReviewApi.getCv(applicationId, mode === 'download', { mockUser: user });
+      const result = await applicantReviewApi.getCv(applicationId, mode === 'download', {
+        mockUser: user,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       const objectUrl = URL.createObjectURL(result.blob);
       if (mode === 'view') {
         if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
@@ -380,10 +401,14 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
       }
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setCvError(cause);
       if (API_MODE === 'real' && cause instanceof ApiError && cause.status === 401) void refreshSession();
     } finally {
-      setCvBusy(null);
+      if (cvRequest.current === controller) {
+        cvRequest.current = null;
+        setCvBusy(null);
+      }
     }
   };
 
@@ -422,23 +447,19 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
         title={applicant.fullName}
         description={`${applicant.jobTitle} · Application ${applicant.referenceCode}`}
         meta={<div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}><StatusBadge status={applicant.status} /><span style={{ color: tokens.textSecondary }}>Submitted {formatDate(applicant.submittedAt)}</span><span style={{ color: tokens.textMuted }}>Job: {applicant.jobStatus}</span></div>}
-        actions={editStatus || review ? (
-          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-            <Button variant="outlined" component={RouterLink} to={detailPath}>Back to applicant</Button>
-            {editStatus && <Button variant="outlined" component={RouterLink} to="/applicants">Back to inbox</Button>}
-          </Box>
+        actions={review ? (
+          <Button variant="outlined" component={RouterLink} to={detailPath}>Back to applicant</Button>
         ) : (
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             {canUseNotes && <Button variant="outlined" component={RouterLink} to={`${detailPath}/notes`}>Internal notes</Button>}
             {canUseScorecard && <Button variant="outlined" component={RouterLink} to={scorecardPath}>Human scorecard</Button>}
-            {canUpdateStatus && <Button variant="contained" component={RouterLink} to={`${detailPath}/status`}>Update status</Button>}
             <Button variant="outlined" component={RouterLink} to="/applicants">Back to inbox</Button>
           </Box>
         )}
       />
 
-      {editStatus ? (
-        <Box sx={{ maxWidth: 760, display: 'grid', gap: 2.5 }}>
+      {!review && user?.role === 'Recruiter' && (
+        <Box sx={{ mb: 3 }}>
           {statusFeedback && 'status' in statusFeedback ? (
             <Callout variant="success" role="status" title="Status saved">Status updated to {statusFeedback.status}.</Callout>
           ) : null}
@@ -456,9 +477,10 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
             fieldError={statusError instanceof ApiError ? statusError.fieldErrors.status ?? statusError.fieldErrors.expectedStatus : undefined}
             onConfirm={confirmStatus}
           />
-          {statusHistory}
         </Box>
-      ) : review ? (
+      )}
+
+      {review ? (
         <Section title={reviewTitle} id={`product-applicant-${review}`}>
           {!canUseReview || !user ? (
             <Callout variant="warning" role="alert" title={`${reviewTitle} access denied`}>
@@ -522,17 +544,28 @@ function ApplicantDetailContent({ applicationId, editStatus, review }: {
               </div>
               {applicant.permissions.canViewCv ? (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
-                  <Button variant="outlined" size="small" disabled={cvBusy !== null} onClick={() => void requestCv('view')}>{cvBusy === 'view' ? 'Loading PDF…' : 'View CV'}</Button>
-                  <Button variant="text" size="small" disabled={cvBusy !== null} onClick={() => void requestCv('download')}>{cvBusy === 'download' ? 'Preparing download…' : 'Download CV'}</Button>
+                  <Button variant="outlined" size="small" aria-haspopup="dialog" aria-disabled={cvBusy !== null || refreshing} onClick={() => void requestCv('view')}>{cvBusy === 'view' ? 'Loading PDF…' : 'View CV'}</Button>
+                  <Button variant="text" size="small" disabled={cvBusy !== null || refreshing} onClick={() => void requestCv('download')}>{!cvPreviewUrl && cvBusy === 'download' ? 'Preparing download…' : 'Download CV'}</Button>
                 </div>
               ) : <p role="status" style={{ margin: '12px 0 0', color: tokens.textSecondary }}>Your account cannot view this CV.</p>}
-              {cvError ? <div style={{ marginTop: 12 }}><Callout variant="error" role="alert" title={errorTitle(cvError)}>{cvError instanceof Error ? cvError.message : 'The CV request failed.'}</Callout></div> : null}
-              {cvPreviewUrl ? (
-                <div style={{ marginTop: 16 }}>
-                  <h3 style={{ fontSize: 14, margin: '0 0 8px' }}>CV preview</h3>
-                  <iframe title={`CV preview for ${applicant.fullName}`} src={cvPreviewUrl} style={{ width: '100%', minHeight: 480, border: `1px solid ${tokens.border}`, borderRadius: 8 }} />
-                </div>
-              ) : null}
+              {!cvPreviewUrl && cvError ? <div style={{ marginTop: 12 }}><Callout variant="error" role="alert" title={errorTitle(cvError)}>{cvError instanceof Error ? cvError.message : 'The CV request failed.'}</Callout></div> : null}
+              <Dialog open={Boolean(cvPreviewUrl)} onClose={closeCvPreview} aria-labelledby="cv-preview-heading" fullScreen={fullScreenCv} fullWidth maxWidth="lg">
+                <DialogTitle id="cv-preview-heading" sx={{ overflowWrap: 'anywhere' }}>{`CV preview for ${applicant.fullName}`}</DialogTitle>
+                <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1, p: { xs: 1, sm: 2 } }}>
+                  {cvError ? <Callout variant="error" role="alert" title={errorTitle(cvError)}>{cvError instanceof Error ? cvError.message : 'The CV request failed.'}</Callout> : null}
+                  {cvPreviewUrl && (
+                    <Box component="iframe" title={`CV preview for ${applicant.fullName}`} src={cvPreviewUrl}
+                      sx={{ width: '100%', height: { xs: '100%', sm: 'min(70dvh, 880px)' }, border: 0, background: tokens.canvas }}
+                    />
+                  )}
+                </DialogContent>
+                <DialogActions>
+                  <Button onClick={() => void requestCv('download')} aria-disabled={cvBusy !== null || refreshing}>
+                    {cvBusy === 'download' ? 'Preparing download…' : 'Download CV'}
+                  </Button>
+                  <Button onClick={closeCvPreview} variant="outlined" autoFocus>Close</Button>
+                </DialogActions>
+              </Dialog>
             </Surface>
           </Section>
         </div>

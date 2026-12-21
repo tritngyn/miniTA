@@ -1,10 +1,9 @@
 import { useEffect } from 'react';
-import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { ApplicantInbox } from './screens/hr/ApplicantInbox';
 import { RubricBuilder } from './screens/hr/RubricBuilder';
 import { ApplicationForm } from './screens/candidate/ApplicationForm';
-import { Gallery } from './gallery/Gallery';
-import { PlaceholderScreen } from './screens/Placeholder';
+import { NotFoundPage, PlaceholderScreen } from './screens/Placeholder';
 import { LoginScreen, AccessDeniedScreen, SignupScreen } from './screens/auth/AuthScreens';
 import { TeamInvitations } from './screens/hr/TeamInvitations';
 import { JobForm } from './screens/hr/JobForm';
@@ -86,7 +85,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-19':
       return productMode ? <ProductApplicantDetail key={applicationId} review="scorecard" /> : <Scorecard />;
     case 'SCR-20':
-      return productMode ? <ProductApplicantDetail editStatus /> : <StatusUpdate />;
+      return <StatusUpdate />;
     case 'SCR-21':
       return productMode ? <ProductDashboard /> : <Dashboard />;
     case 'SCR-22':
@@ -121,7 +120,6 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<HomePage />} />
-      <Route path="/gallery" element={<Gallery />} />
       <Route path="/screens/:screenId" element={<ScreenHost />} />
       <Route path="/login" element={<ScreenHost screenId="SCR-01" />} />
       <Route path="/signup" element={<SignupScreen />} />
@@ -139,7 +137,6 @@ export default function App() {
       <Route path="/hiring-manager/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['HiringManager']} />} />
       <Route path="/applicants/:applicationId/notes" element={<StaffRoute screenId="SCR-18" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['Recruiter']} />} />
-      <Route path="/applicants/:applicationId/status" element={<StaffRoute screenId="SCR-20" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId" element={<StaffRoute screenId="SCR-17" />} />
       <Route path="/public/jobs/:slug/apply" element={<ScreenHost screenId="SCR-12" />} />
       <Route path="/public/jobs/:slug" element={<ScreenHost screenId="SCR-22" />} />
@@ -147,7 +144,7 @@ export default function App() {
       <Route path="/candidate/applications/:applicationId/submitted" element={<ScreenHost screenId="SCR-14" />} />
       <Route path="/candidate/tracking/unavailable" element={<ScreenHost screenId="SCR-16" />} />
       <Route path="/candidate/tracking" element={<ScreenHost screenId="SCR-15" />} />
-      <Route path="*" element={<Navigate to="/gallery" replace />} />
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );
 }

@@ -73,10 +73,8 @@ const routes = [
   { route: '/', label: 'HOME product introduction', viewport: 'laptop' },
   { route: '/', label: 'HOME product introduction', viewport: 'mobile' },
   { route: '/', label: 'HOME product introduction', viewport: 'narrow' },
-  { route: '/gallery', label: 'GALLERY review tool', viewport: 'desktop' },
-  { route: '/gallery', label: 'GALLERY review tool', viewport: 'laptop' },
-  { route: '/gallery', label: 'GALLERY review tool', viewport: 'mobile' },
-  { route: '/gallery', label: 'GALLERY review tool', viewport: 'narrow' },
+  { route: '/', label: 'HOME demo video dialog', viewport: 'desktop', openDemo: true },
+  { route: '/', label: 'HOME demo video dialog', viewport: 'mobile', openDemo: true },
   { route: '/screens/SCR-01', label: 'SCR-01 Login', viewport: 'desktop' },
   { route: '/screens/SCR-02', label: 'SCR-02 Login error', viewport: 'desktop' },
   { route: '/screens/SCR-03', label: 'SCR-03 Access denied', viewport: 'desktop' },
@@ -278,6 +276,10 @@ try {
     await page.goto(`${baseUrl}${target.route}`, { waitUntil: 'networkidle' });
     await page.waitForSelector('html[data-app-ready="true"]');
     await page.evaluate(() => document.fonts.ready);
+    if (target.openDemo) {
+      await page.getByRole('button', { name: 'Explore demo' }).first().click();
+      await page.getByRole('dialog', { name: 'Demo video' }).waitFor();
+    }
 
     const axe = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
@@ -448,13 +450,13 @@ try {
     };
   });
 
-  await checkColor('Homepage navy zones, teal dot, illustration', '/', 'desktop', async (colorPage) => {
+  await checkColor('Homepage navy zones, footer teal dot, illustration', '/', 'desktop', async (colorPage) => {
     const values = await colorPage.evaluate(() => {
       const image = document.querySelector('.home-figure img');
       return {
         hero: getComputedStyle(document.querySelector('.home-hero')).backgroundColor,
         footer: getComputedStyle(document.querySelector('.home-footer')).backgroundColor,
-        marker: getComputedStyle(document.querySelector('.home-note'), '::before').backgroundColor,
+        marker: getComputedStyle(document.querySelector('.home-footer p'), '::before').backgroundColor,
         illustration: Boolean(image && image.complete && image.naturalWidth > 0),
       };
     });
@@ -498,17 +500,6 @@ try {
     };
   });
 
-  await checkColor('Gallery header navy', '/gallery', 'desktop', async (colorPage) => {
-    const values = await colorPage.evaluate(() => ({
-      header: getComputedStyle(document.querySelector('.site-header')).backgroundColor,
-    }));
-    return {
-      actual: values,
-      expected: { header: 'rgb(15, 23, 42)' },
-      pass: values.header === 'rgb(15, 23, 42)',
-    };
-  });
-
   await checkColor('Invalid field keeps the red border', '/screens/SCR-13', 'desktop', async (colorPage) => {
     const values = await colorPage.evaluate(() => {
       const fieldset = document.querySelector('.MuiOutlinedInput-root.Mui-error fieldset');
@@ -524,7 +515,7 @@ try {
   await checkColor('Homepage secondary CTA border on navy', '/', 'desktop', async (colorPage) => {
     const values = await colorPage.evaluate(() => {
       const link = [...document.querySelectorAll('.home-hero a')].find((element) =>
-        element.textContent?.includes('See how it works'),
+        element.textContent?.includes('Go to your workspace'),
       );
       return { border: getComputedStyle(link).borderColor };
     });

@@ -135,15 +135,15 @@ space on one message. The header, features and how-it-works sections stay light;
 footer are navy. No gradients, decorative serif, emoji, scroll animation or faux chrome.
 
 - Header: 72px light bar, wordmark, anchors to `#features` and `#how-it-works`, outlined Sign in.
-- Hero: navy ground, headline, one-sentence description, blue `Explore demo` (gallery),
-  secondary `See how it works` with light text and border, and the
-  `Interactive prototype · Sample data` note with the teal demo dot.
+- Hero uses a navy background, a headline, the blue `Explore demo` button and an outlined
+  `Go to your workspace` link to `/dashboard`.
 - Hero art: the purple recruiting illustration supplied by the team, 1220×740, framed on
   `navySoft` with rounded corners and shown in full. It is not a product screenshot.
 - Features: three alternating blocks; images are real crops of the current standard set
   (rubric weights, matching evidence, public job, candidate status), refreshed whenever the
   standard images change. The third block places two images full width below the copy.
 - How it works: three numbered steps, then the final blue demo CTA.
+- All three demo buttons open the same dialog with a responsive 16:9 video placeholder.
 - Footer: navy, light wordmark, teal demo dot, light links.
 - Homepage CSS is local to `src/screens/public/homepage.css`; it reuses the CSS variables from
   `styles.css` and adds no dependency.
