@@ -85,7 +85,7 @@ function ScreenHost({ screenId: providedScreenId, scenario }: { screenId?: strin
     case 'SCR-19':
       return productMode ? <ProductApplicantDetail key={applicationId} review="scorecard" /> : <Scorecard />;
     case 'SCR-20':
-      return productMode ? <ProductApplicantDetail editStatus /> : <StatusUpdate />;
+      return <StatusUpdate />;
     case 'SCR-21':
       return productMode ? <ProductDashboard /> : <Dashboard />;
     case 'SCR-22':
@@ -137,7 +137,6 @@ export default function App() {
       <Route path="/hiring-manager/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['HiringManager']} />} />
       <Route path="/applicants/:applicationId/notes" element={<StaffRoute screenId="SCR-18" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId/scorecard" element={<StaffRoute screenId="SCR-19" roles={['Recruiter']} />} />
-      <Route path="/applicants/:applicationId/status" element={<StaffRoute screenId="SCR-20" roles={['Recruiter']} />} />
       <Route path="/applicants/:applicationId" element={<StaffRoute screenId="SCR-17" />} />
       <Route path="/public/jobs/:slug/apply" element={<ScreenHost screenId="SCR-12" />} />
       <Route path="/public/jobs/:slug" element={<ScreenHost screenId="SCR-22" />} />

@@ -2088,9 +2088,9 @@ try {
     await spaGo('/applicants/APP-DEMO-001');
     await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
     await matching.getByText('0%', { exact: true }).waitFor();
-    await matching.getByText('Completed', { exact: true }).waitFor();
+    await matching.getByText(/^Completed · Rubric v/).waitFor();
     await page.getByText('Synthetic answer about frontend experience.').first().waitFor();
-    await page.getByRole('link', { name: 'Update status' }).waitFor();
+    await page.getByRole('group', { name: 'Application status' }).waitFor();
     await page.getByRole('link', { name: 'Internal notes' }).waitFor();
     await page.getByRole('link', { name: 'Human scorecard' }).waitFor();
     await spaGo('/applicants/APP-DEMO-003');
@@ -2112,7 +2112,11 @@ try {
     assert(await criteria.count() === 0, 'Failed should not show criterion evidence');
     await spaGo('/applicants/APP-DEMO-005');
     await page.getByText('Job: Closed', { exact: true }).waitFor();
-    assert(await page.getByRole('link', { name: 'Update status' }).count() === 0, 'terminal application exposes a status action');
+    const terminalOptions = page.getByRole('group', { name: 'Application status' }).getByRole('button');
+    assert(await terminalOptions.count() === 5, 'terminal application must show the five statuses');
+    for (const option of await terminalOptions.all()) {
+      assert(await option.isDisabled(), 'terminal application exposes an enabled transition');
+    }
     await spaGo('/applicants/does-not-exist');
     await page.getByRole('heading', { name: 'Applicant not found' }).waitFor();
   });
@@ -2121,19 +2125,23 @@ try {
     await productLogin();
     await spaGo('/applicants/APP-DEMO-002');
     await page.getByText('No status changes yet.').waitFor();
-    await page.getByRole('link', { name: 'Update status' }).click();
-    await page.getByRole('radio', { name: 'Under Review' }).check();
-    assert(await page.getByRole('radio').count() === 2, 'status choices must match the allowed transitions');
+    const statuses = page.getByRole('group', { name: 'Application status' });
+    assert(await statuses.getByRole('button').count() === 5, 'all five statuses must be visible');
+    const applied = statuses.getByRole('button', { name: 'Applied', exact: true });
+    assert(await applied.getAttribute('aria-current') === 'step' && await applied.isDisabled(), 'Applied must be marked as the current status');
+    assert(await statuses.getByRole('button', { name: 'Shortlisted' }).isDisabled(), 'Applied cannot skip review');
+    assert(await statuses.getByRole('button', { name: 'Hired' }).isDisabled(), 'Applied cannot skip to Hired');
+    assert(await statuses.getByRole('button', { name: 'Rejected' }).isEnabled(), 'Applied can be rejected');
     await setApplicantMockHooks(page);
-    const updateButton = page.getByRole('button', { name: 'Update status', exact: true });
+    const underReview = statuses.getByRole('button', { name: 'Under Review' });
     const dialog = page.getByRole('dialog');
-    await updateButton.click();
+    await underReview.click();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await dialog.waitFor({ state: 'hidden' });
     await page.getByText('No status changes yet.').waitFor();
     assert(await page.evaluate(() => !window.__MINITA_APPLICANT_MOCK_CALLS__.updateStatus), 'Cancel called the status API');
     await page.getByText('Current status: Applied. Choose a new status.').waitFor();
-    await updateButton.click();
+    await underReview.click();
     await dialog.getByRole('button', { name: 'Confirm change' }).click();
     await page.getByText('Status updated to Under Review.').waitFor();
     await page.getByText('Applied → Under Review', { exact: true }).waitFor();
@@ -2159,9 +2167,9 @@ try {
     await spaGo('/applicants/APP-DEMO-001');
     await page.getByRole('heading', { name: 'Status history' }).waitFor();
     await page.getByText('No status changes yet.').waitFor();
-    assert(await page.getByRole('link', { name: 'Update status' }).count() === 0, 'Hiring Manager has a status action');
+    assert(await page.getByRole('group', { name: 'Application status' }).count() === 0, 'Hiring Manager has a status action');
     await spaGo('/applicants/APP-DEMO-001/status');
-    await page.getByRole('heading', { name: 'Access denied', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Page not found', exact: true }).waitFor();
   });
 
   await check('applicant detail: Hiring Manager is forbidden from unassigned or non-Shortlisted applicants', async () => {
@@ -2288,15 +2296,20 @@ try {
     await productLogin();
     await spaGo('/applicants/APP-DEMO-001');
     await page.getByRole('heading', { name: 'Taylor Example' }).waitFor();
-    await page.getByRole('button', { name: 'View CV' }).click();
-    await page.getByTitle('CV preview for Taylor Example').waitFor();
+    const viewCv = page.getByRole('button', { name: 'View CV' });
+    await viewCv.click();
+    const preview = page.getByRole('dialog', { name: 'CV preview for Taylor Example' });
+    await preview.getByTitle('CV preview for Taylor Example').waitFor();
     const downloadPromise = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Download CV' }).click();
+    await preview.getByRole('button', { name: 'Download CV' }).click();
     const download = await downloadPromise;
     assert(download.suggestedFilename().endsWith('.pdf'), 'download must use a safe PDF filename');
     await page.evaluate(() => { window.__MINITA_APPLICANT_MOCK_FAILURES__ = { cv: { status: 404, body: { code: 'CV_NOT_FOUND', message: 'Synthetic CV missing.' } } }; });
-    await page.getByRole('button', { name: 'Download CV' }).click();
-    await page.getByText('Synthetic CV missing.').waitFor();
+    await preview.getByRole('button', { name: 'Download CV' }).click();
+    await preview.getByText('Synthetic CV missing.').waitFor();
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'hidden' });
+    assert(await viewCv.evaluate((button) => button === document.activeElement), 'closing CV preview must restore focus');
   });
 
   await check('applicant API: real mode verifies filters, matching states, staff scope, private CV, pending reviews and status refresh through interception', async () => {
@@ -2460,6 +2473,7 @@ try {
     assert(downloadedPdf.subarray(0, 5).toString() === '%PDF-', 'browser download did not contain the intercepted PDF bytes');
     assert(captured.cv.length === 2 && new URL(captured.cv[1].url).searchParams.get('download') === 'true', 'expected the download=true CV request');
     assert(captured.cv[1].headers.cookie?.includes('minita_session=synthetic-session-cookie'), 'download request must use the server session cookie');
+    await realPage.getByRole('dialog', { name: 'CV preview for Alex Contract' }).getByRole('button', { name: 'Close' }).click();
     await realPage.getByRole('link', { name: 'Internal notes' }).click();
     await realPage.getByText('Internal notes unavailable', { exact: true }).waitFor();
     assert(await realPage.getByRole('button', { name: 'Add note' }).count() === 0, 'real mode exposes a note form before its API is ready');
@@ -2500,14 +2514,13 @@ try {
         allowedTransitions = ['Under Review', 'Rejected'];
         statusHistory = [];
         await realPage.bringToFront();
-        await realPage.goto(`${realBaseUrl}/applicants/APP-REAL-1/status`, { waitUntil: 'commit' });
+        await realPage.goto(`${realBaseUrl}/applicants/APP-REAL-1`, { waitUntil: 'commit' });
         await realPage.getByText('No status changes yet.').waitFor();
-        const selected = realPage.getByRole('radio', { name: selection, exact: true });
-        const statusAction = realPage.getByRole('button', { name: 'Update status', exact: true });
+        const statuses = realPage.getByRole('group', { name: 'Application status' });
+        const selected = statuses.getByRole('button', { name: selection, exact: true });
         const dialog = realPage.getByRole('dialog', { name: `Change status to ${selection}?` });
         const confirm = dialog.getByRole('button', { name: 'Confirm change' });
-        await selected.check();
-        await statusAction.click();
+        await selected.click();
         await dialog.waitFor();
         assert(captured.status.length === previousWrites, 'choosing a status and opening Confirm must not send a PATCH');
         await otherTab.bringToFront();
@@ -2528,7 +2541,6 @@ try {
           await realPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
           await detailReload;
           assert(await dialog.isVisible(), 'background refresh must keep the confirmation mounted');
-          assert(await realPage.locator(`input[name="new-status"][value="${selection}"]`).isChecked(), 'background refresh must retain the selected radio');
           assert(await confirm.isDisabled(), 'Confirm must be disabled until the latest detail is available');
           assert(captured.status.length === previousWrites, 'returning to the tab must not send a PATCH');
         } finally {
@@ -2542,7 +2554,6 @@ try {
 
         if (remainsAllowed) {
           await dialog.getByText(/from Under Review to Rejected/).waitFor();
-          assert(await realPage.locator('input[name="new-status"][value="Rejected"]').isChecked(), 'valid refreshed selection must stay checked');
           await confirm.click();
           await realPage.getByText('Under Review → Rejected', { exact: true }).waitFor();
           const { body, headers } = captured.status.at(-1);
@@ -2552,8 +2563,8 @@ try {
         } else {
           await dialog.waitFor({ state: 'hidden' });
           await realPage.getByRole('alert').filter({ hasText: 'Choose another status' }).waitFor();
-          assert(await realPage.locator('input[name="new-status"]:checked').count() === 0, 'invalid selection must clear without choosing a replacement');
-          assert(await statusAction.isDisabled(), 'a new selection is required after invalidation');
+          assert(await selected.isDisabled(), 'the invalidated transition must be disabled');
+          assert(await statuses.getByRole('button', { name: 'Shortlisted' }).isEnabled(), 'the new valid transition must be available');
           assert(captured.status.length === previousWrites, 'an invalidated transition must never send a PATCH');
         }
       }

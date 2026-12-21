@@ -48,13 +48,13 @@ export function productPathForScreen(to: To, productMode: boolean): To {
       break;
     case 'SCR-15': path = '/candidate/tracking'; break;
     case 'SCR-16': path = '/candidate/tracking/unavailable'; break;
-    case 'SCR-17': path = `/applicants/${encodeURIComponent(applicationId)}`; break;
+    case 'SCR-17':
+    case 'SCR-20': path = `/applicants/${encodeURIComponent(applicationId)}`; break;
     case 'SCR-18': path = `/applicants/${encodeURIComponent(applicationId)}/notes`; break;
     case 'SCR-19': path = state === 'hiring-manager'
       ? `/hiring-manager/applicants/${encodeURIComponent(applicationId)}/scorecard`
       : `/applicants/${encodeURIComponent(applicationId)}/scorecard`;
       break;
-    case 'SCR-20': path = `/applicants/${encodeURIComponent(applicationId)}/status`; break;
     case 'SCR-21': path = '/dashboard'; break;
     case 'SCR-22': {
       const prototypeJob = prototypeJobs.find((job) => job.id === params.get('job'));
@@ -148,7 +148,7 @@ export function resolvePostLoginTarget(
   const applicantRoute = path === '/applicants' || path.startsWith('/applicants/');
   const recruiterOnlyApplicantSubroute =
     applicantRoute &&
-    (path.endsWith('/notes') || path.endsWith('/scorecard') || path.endsWith('/status'));
+    (path.endsWith('/notes') || path.endsWith('/scorecard'));
   const sharedRoute =
     path === '/dashboard' || (applicantRoute && !recruiterOnlyApplicantSubroute);
   const recruiterOnly =
